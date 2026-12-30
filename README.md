@@ -66,6 +66,28 @@ The GUI:
 
 ![GUI preview](docs/images/gui_preview.png)
 
+### Build a Windows EXE (optional)
+
+The GUI can be packaged as a single windowed EXE with Tkinter and python-lzo bundled:
+
+```powershell
+python -m pip install -r requirements-build.txt
+python build_exe.py
+```
+
+Output: `dist\EntryNav1_SSH_Unlock.exe`, `dist\entrynav1.example.ini`, and
+`dist\Run_EntryNav1_SSH_Unlock.cmd`.
+
+**Start the app with `dist\Run_EntryNav1_SSH_Unlock.cmd`, not directly with the EXE.**
+This launcher sets TEMP/TMP to a local `_temp` folder beside the EXE. On our Windows
+environment the PyInstaller one-file bootloader could not create its temporary directory
+under the normal TEMP path (`Could not create temporary directory!`); the launcher fixes it.
+
+The **real `entrynav1.ini` is not bundled**: copy your local `entrynav1.ini` next to the
+EXE (the local build already has it in `dist\`), or select it with **Choose INI…**. The stock
+SWFL is also external (its path comes from the INI). `python build_exe.py --console` makes a
+console build for debugging.
+
 ### What the GUI checks before enabling unlock
 
 - gateway and HU respond; VIN shown (UDS DID F190, gateway discovery fallback)
@@ -171,6 +193,7 @@ The exact stock-switch test: `0x0486 % 0x269 == 0x21D` -> debug branch.
 | `entrynav1_uds.py` | HSFZ/UDS transport, SVK, VIN (F190), L3 auth, flash-prep. |
 | `entrynav1_config.py` | INI reader for connection, SSH and inline/path L3/L4 keys. |
 | `entrynav1.example.ini` | Template only; copy to `entrynav1.ini`. |
+| `build_exe.py`, `requirements-build.txt` | Optional PyInstaller one-file windowed EXE build. |
 | `docs/TECHNICAL.md`, `docs/PATCH_REPORT.md`, `docs/RESULTS.md` | Protocol details and verified results. |
 
 ## Safety / secrets

@@ -1,5 +1,8 @@
 # local build output / firmware (never commit)
 work/
+build/
+dist/
+*.spec
 private/
 secrets/
 l3keys/

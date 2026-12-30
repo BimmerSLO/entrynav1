@@ -11,6 +11,7 @@ import argparse
 import contextlib
 import pathlib
 import queue
+import sys
 import threading
 import tkinter as tk
 import types
@@ -21,7 +22,9 @@ from entrynav1_config import ConfigError, read_config
 from entrynav1_evfs_patch import EVFS_VERSIONS, EvfsPatchError, profile_for_stock
 from entrynav1_uds import HSFZ_PORT, SVK_TYPES
 
-HERE = pathlib.Path(__file__).resolve().parent
+APP_DIR = (pathlib.Path(sys.executable).resolve().parent
+           if getattr(sys, "frozen", False) else pathlib.Path(__file__).resolve().parent)
+HERE = APP_DIR
 TITLE = "EntryNav1 SSH Unlock  —  HU_ENTRYNAV"
 
 
