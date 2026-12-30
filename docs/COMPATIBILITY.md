@@ -41,6 +41,15 @@ supported EVFS version; that has not been established across units.
 3. Whether the result says READY or NOT READY, click **Save compatibility report…**.
 4. Attach the JSON file to a GitHub issue (do not upload VIN-bearing screenshots/logs).
 
+Without the GUI (same read-only data, no password):
+
+```powershell
+python ssh_exploiter.py --compat-report .\entrynav1-compat.json --psdzdata C:\Data\psdzdata
+```
+
+Add `--gateway <ip>` only if UDP gateway autodiscovery is ambiguous. The command exits after
+writing the report; it never calls the flash/patch path.
+
 The report is read-only: it performs no write and works even when the unit is unsupported.
 It contains the complete SVK inventory (including HWEL, BTLD and all SWFLs), the F101 F15A
 value, the PSdZData version lists and the support decision/errors.

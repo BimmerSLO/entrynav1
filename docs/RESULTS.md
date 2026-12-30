@@ -136,3 +136,11 @@ not an automatic support bypass; `docs/COMPATIBILITY.md` documents the remaining
 No additional SWFL_00002465 stock versions were found locally: `C:\Data\psdzdataold` has the
 same three, and the MEGA-linked full PSdZData 4.46.11 at `E:\Data\psdzdata` points to an
 unavailable `M:` target. The test suite is now 20 tests.
+
+## Headless compatibility report (round 3)
+
+Refactored the version/PSdZData evaluation into the testable `evaluate_unit()` function and
+added `--compat-report OUT.json` (optional `--gateway`) to `ssh_exploiter.py`. This mode
+connects read-only, evaluates support, writes the sanitized JSON report, and exits without a
+GUI, password prompt, or flash. Added tests for evaluation, the missing-F15A refusal, and
+the sanitized headless report using mocked HSFZ transport; the suite is now 23 tests.

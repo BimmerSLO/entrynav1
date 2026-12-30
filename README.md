@@ -124,6 +124,17 @@ read-only JSON report with the full SVK inventory (including HWEL, BTLD and SWFL
 F101 F15A, PSdZData version lists and the support decision/errors. It omits the VIN, L3/L4
 key values, root crypt hash, password and IP addresses.
 
+The same sanitized report can be generated without the GUI, without asking for a password:
+
+```powershell
+python ssh_exploiter.py --compat-report .\entrynav1-compat.json --psdzdata C:\Data\psdzdata
+# optional if gateway autodiscovery is ambiguous:
+#   --gateway 169.254.96.86
+```
+
+`--compat-report` only reads the HU and exits; it never enters a flash session or asks for
+the root password. This is useful for collecting evidence from other EntryNav1 units.
+
 Please attach that JSON to a GitHub issue if you have another EntryNav1 hardware/software
 revision. The report is the evidence needed to add and test support safely. See
 [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
