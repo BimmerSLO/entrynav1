@@ -1,5 +1,12 @@
 # EntryNav1 SSH unlock
 
+> ## ⚠ IMPORTANT — update the head unit first
+> **The head unit must first be fully updated to the latest I-Step using the latest matching
+> PSdZData** (for example with E-Sys/ISTA) **before this tool can be used.** Only after that
+> update is complete should you select that same latest PSdZData in SSH Exploiter and use the
+> patch/unlock. If the HU's BTLD or SWFL_00002465 versions do not match the selected PSdZData,
+> the tool refuses the patch. This tool is not a replacement for the I-Step / PSdZData update.
+
 **Windows downloads:** [GitHub Release v1.0.0](https://github.com/BimmerSLO/entrynav1/releases/tag/v1.0.0)
 — SSH Exploiter, both ZIP packages, launchers and SHA-256 checksums.
 
@@ -50,6 +57,8 @@ Two version-specific details:
 
 **`ssh_exploiter.py`** is a separate GUI with one PSdZData-driven flow:
 
+0. **Prerequisite:** update the HU to the **latest I-Step** with the latest matching **PSdZData**
+   first. This tool is only used after that update, on a HU whose software is already up to date.
 1. **Select the PSdZData folder** (Browse…). It scans `security/` and the
    `swe/swfl/swfl_00002465.bin.*` / `swe/btld/btld_00001aba.bin.*` files.
 2. **Connect & read HU** auto-discovers the gateway over UDP 6811 and reads VIN, IP,
