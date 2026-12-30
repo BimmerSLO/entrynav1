@@ -46,6 +46,9 @@ the profile from the SHA-256 of the stock SWFL you supply.
 
 Full hashes are in [docs/PATCH_REPORT.md](docs/PATCH_REPORT.md).
 The EVFS number is `SWFL_00002465`; BTLD must be `00001ABA` (the tested unit is 130.026.001).
+This is the full set of EVFS images in our local PSdZData, **not a claim of universal
+EntryNav1 support** — see [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) for known gaps and
+how to report another variant.
 
 Two version-specific details:
 
@@ -112,6 +115,18 @@ Offline diagnostic (works without a HU):
 python ssh_exploiter.py --self-test --psdzdata C:\Data\psdzdata
 # optional: set SSH_EXPLOITER_SELF_TEST_PASSWORD to also verify the DES password check
 ```
+
+### Compatibility reporting for other EntryNav1 variants
+
+The app deliberately refuses unknown BTLD/EVFS versions. After **Connect & read HU** succeeds,
+**Save compatibility report…** is enabled even when the unit is unsupported. It writes a
+read-only JSON report with the full SVK inventory (including HWEL, BTLD and SWFL versions),
+F101 F15A, PSdZData version lists and the support decision/errors. It omits the VIN, L3/L4
+key values, root crypt hash, password and IP addresses.
+
+Please attach that JSON to a GitHub issue if you have another EntryNav1 hardware/software
+revision. The report is the evidence needed to add and test support safely. See
+[docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
 
 ## Quick start — GUI
 
@@ -270,13 +285,14 @@ The exact stock-switch test: `0x0486 % 0x269 == 0x21D` -> debug branch.
 | `entrynav1_ssh_unlock_gui.py` | Tkinter application. |
 | `ssh_exploiter.py` | SSH Exploiter GUI: PSdZData picker, HU/SVK read, auto key search, password-gated patch/unlock. |
 | `entrynav1_psdzdata.py` | PSdZData scan, logo/session-key derivation of L3+L4, EVFS shadow hash + crypt verify. |
+| `entrynav1_compat.py` | Sanitized JSON compatibility-report builder (SVK/F15A/support decision; no VIN or secrets). |
 | `entrynav1_ssh_unlock.py` | CLI + shared unlock/inspect core. |
 | `entrynav1_evfs_patch.py` | EVFS profile table and offline patched-SWFL builder (3 versions). |
 | `entrynav1_uds.py` | HSFZ/UDS transport, SVK, VIN (F190), L3 auth, flash-prep. |
 | `entrynav1_config.py` | INI reader for connection, SSH and inline/path L3/L4 keys. |
 | `entrynav1.example.ini` | Template only; copy to `entrynav1.ini`. |
 | `build_exe.py`, `requirements-build.txt` | Optional PyInstaller one-file windowed EXE build (`--app unlock` default, or `--app exploiter`). |
-| `docs/TECHNICAL.md`, `docs/PATCH_REPORT.md`, `docs/RESULTS.md` | Protocol details and verified results. |
+| `docs/TECHNICAL.md`, `docs/PATCH_REPORT.md`, `docs/RESULTS.md`, `docs/COMPATIBILITY.md` | Protocol details, verified results and compatibility/contribution status. |
 
 ## Safety / secrets
 

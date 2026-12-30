@@ -1,0 +1,63 @@
+# EntryNav1 compatibility status
+
+## Current status
+
+**SSH Exploiter is not yet advertised as working on every EntryNav1 unit.**
+
+The current support gate, in code, requires:
+
+- a HU that reports exactly one BTLD, with part number **00001ABA**;
+- EVFS **SWFL_00002465** with one of these stock versions and its matching PSdZData file:
+  - `010_006_019` — offline-built and hash-verified only, not flashed on hardware;
+  - `130_016_001` — offline-built and hash-verified only, not flashed on hardware;
+  - `130_026_001` — the bench-verified path.
+
+The EVFS SWFL must match the SHA-256 of the stock image in the selected PSdZData; the
+per-car F15A is read from F101. Any other BTLD/EVFS version is rejected **before** erasing
+or flashing. This fail-closed behaviour is intentional.
+
+The local PSdZData used for the v1.0.1 build contained only those three EVFS SWFL
+descriptors and the three matching BTLD files for `00001ABA`.
+
+## Public field reports that are not yet validated
+
+Public reports describe other EntryNav1 software states, including BTLD `00001ABA` branches
+`100.011.001`, `110.003.005`, and `130.011.001`, and different HWEL revisions. These images
+are not in the PSdZData set used to build the current patch profiles, so the current app
+will identify them but refuse to patch them. See:
+
+- [EntryNav1 / HU_ENTRYNAV reconnaissance report — 130.011.001 example](https://github.com/ulascansenturk/entrynav1-recon)
+- [F30 HU_ENTRYNAV issue — older 110.003.005 / 100.011.001 examples](https://github.com/JayJay3071/nbt-android-auto/issues/68#2)
+- [EntryNav1 non-navigation unit — BTLD 00001ABA / HWEL 000019F7](https://github.com/JayJay3071/nbt-android-auto/issues/90#1)
+
+These are third-party reports, not validation by this project. In particular, the
+latest-I-Step update requirement may cause different hardware revisions to converge on a
+supported EVFS version; that has not been established across units.
+
+## How to contribute a compatibility report
+
+1. Complete the normal update to the **latest I-Step with the latest matching PSdZData**.
+2. Start **SSH Exploiter**, select the PSdZData folder, and click **Connect & read HU**.
+3. Whether the result says READY or NOT READY, click **Save compatibility report…**.
+4. Attach the JSON file to a GitHub issue (do not upload VIN-bearing screenshots/logs).
+
+The report is read-only: it performs no write and works even when the unit is unsupported.
+It contains the complete SVK inventory (including HWEL, BTLD and all SWFLs), the F101 F15A
+value, the PSdZData version lists and the support decision/errors.
+
+It deliberately omits the **VIN, L3/L4 key numbers, root crypt hash, password and IP
+addresses**. The VIN field is reduced to a boolean (`vin_available`). Review the JSON before
+sharing if your issue needs other identifying details.
+
+## Requirements to add another variant safely
+
+To make a new EntryNav1 variant truly supported, we need:
+
+1. its sanitized compatibility report (HWEL/BTLD/SWFL versions);
+2. the matching stock EVFS SWFL (and relevant PSdZData) for firmware analysis;
+3. an offline patch profile for that exact EVFS SHA-256;
+4. preferably a physical test/recovery path for that variant before marking it validated.
+
+No single software change can validate hardware it has never seen. The aim is to use these
+reports to add profiles only where the stock image and hardware evidence exist, while
+continuing to refuse unknown units safely.
