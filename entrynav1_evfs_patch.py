@@ -3,6 +3,8 @@
 
 Supported stock SWFL versions:
   010_006_019  (debug_mode_manager-3.5.0)
+  130_008_003  (debug_mode_manager-3.9.0, offline-built/verified only)
+  130_009_004  (debug_mode_manager-3.9.0, offline-built/verified only)
   130_016_001  (debug_mode_manager-3.9.0, build variant)
   130_026_001  (debug_mode_manager-3.9.0, verified on the bench)
 
@@ -49,6 +51,44 @@ EVFS_VERSIONS = {
         "patched_debug_manager_sha256": "d1ec73e37697cad52b66445ca55b394573457dd444f442496a02f87f60c3306c",
         "patched_debug_manager_md5": "9f893ddbe2702245284e3551163741c8",
         "patched_sha256": "f18c8bb9d6cc610edd8392f7543e9b37d4eccb9f1d6abbaf5a4e7ce782de18b6",
+    },
+    "130_008_003": {
+        "version": "130_008_003",
+        "stock_sha256": "d7e1df20af05766f7ef8f701483cfd73e35e0d6a63b0320376a4e4d7b325096a",
+        "stock_len": 30239716,
+        "stream_len": 30239312,
+        "ubi_len": 48758784,
+        "node_offset": 0x1C69E8,
+        "original_node_len": 2043,
+        "aligned_len": 2048,
+        "patched_stub": CANONICAL_PATCH_STUB,
+        "lzma_preset": 7,
+        "debug_manager": "debug_mode_manager-3.9.0",
+        "debug_manager_size": 29052,
+        "original_debug_manager_sha256": "d31f8ab160095b9b515d2149c7bb2a1235ea948b0ad5d250af483520331f59e7",
+        "original_debug_manager_md5": "eb615537c1362679caa2a24b4f82c2f9",
+        "patched_debug_manager_sha256": "12eed10dfe0bee69df745cdfbade8374adf196658d71a2f065edef18b96d6ec1",
+        "patched_debug_manager_md5": "9743e20030edaf52406c30c985ea4496",
+        "patched_sha256": "05e2e0c0b51a83e008fabe095c941f1178a39ff24b0486260760509b91eb660e",
+    },
+    "130_009_004": {
+        "version": "130_009_004",
+        "stock_sha256": "86e8385c671adffde8fd31bd871c82a0238edb6bf653fcbfbbbc831b8c66776e",
+        "stock_len": 30239267,
+        "stream_len": 30238863,
+        "ubi_len": 48758784,
+        "node_offset": 0x1C69E8,
+        "original_node_len": 2043,
+        "aligned_len": 2048,
+        "patched_stub": CANONICAL_PATCH_STUB,
+        "lzma_preset": 7,
+        "debug_manager": "debug_mode_manager-3.9.0",
+        "debug_manager_size": 29052,
+        "original_debug_manager_sha256": "25a20752c49fa8b16c8615aa0072d266934fb54567f4dc90ab1e209564b08006",
+        "original_debug_manager_md5": "14e9b362b60701331778babddb9e7703",
+        "patched_debug_manager_sha256": "afa71e4ed54e0b0aeb7256dfcb649b9f60c9cae704a0265826979809faa66b76",
+        "patched_debug_manager_md5": "09276d3e2c76a49220d97e35ff1cc750",
+        "patched_sha256": "5c378241e771dc0961dcd87c921f93f0fac6f533e9aaed997f39e6f3bc7fa0c8",
     },
     "130_016_001": {
         "version": "130_016_001",

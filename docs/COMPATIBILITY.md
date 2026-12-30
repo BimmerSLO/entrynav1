@@ -9,6 +9,8 @@ The current support gate, in code, requires:
 - a HU that reports exactly one BTLD, with part number **00001ABA**;
 - EVFS **SWFL_00002465** with one of these stock versions and its matching PSdZData file:
   - `010_006_019` — offline-built and hash-verified only, not flashed on hardware;
+  - `130_008_003` — offline-built and hash-verified only, not flashed on hardware;
+  - `130_009_004` — offline-built and hash-verified only, not flashed on hardware;
   - `130_016_001` — offline-built and hash-verified only, not flashed on hardware;
   - `130_026_001` — the bench-verified path.
 
@@ -21,8 +23,8 @@ root or a folder containing only `swfl_00002465.bin.<version>` files. The SWFL-o
 requires a local INI with L3/L4 keys because there are no security files to derive them;
 the supported BTLD/EVFS versions are otherwise the same.
 
-The local PSdZData used for the v1.0.1 build contained only those three EVFS SWFL
-descriptors and the three matching BTLD files for `00001ABA`.
+The supplied PSdZData collections (4.49.20 and 4.02.13) contain these five EVFS SWFL
+descriptors and the matching BTLD files for `00001ABA`.
 
 ## Public field reports that are not yet validated
 
@@ -81,7 +83,7 @@ continuing to refuse unknown units safely.
 `entrynav1_evfs_discover.py <stock_swfl>` decompresses and validates a stock EVFS, identifies
 whether it is one of the known profiles, and scans for the debug-manager patch site. It uses
 the 24-byte context signature around the original `check_debug_mode` stub, which is unique
-at block offset 3104 in all three known EVFS versions, and reports the matching data-node
+at block offset 3104 in all five known EVFS versions, and reports the matching data-node
 offset/length plus the debug-manager name seen in UBIFS metadata. This does not add support
 automatically; it speeds up reviewed profile authoring for a new stock image. The script is a
 maintainer aid, is not included in the Windows EXE, and needs `python-lzo`.

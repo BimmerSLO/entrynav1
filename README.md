@@ -7,10 +7,11 @@
 > patch/unlock. If the HU's BTLD or SWFL_00002465 versions do not match the selected PSdZData,
 > the tool refuses the patch. This tool is not a replacement for the I-Step / PSdZData update.
 
-**Windows downloads:** [GitHub Release v1.4.0](https://github.com/BimmerSLO/entrynav1/releases/tag/v1.4.0)
-— SSH Exploiter only (EXE, launcher, ZIP and SHA-256 checksums). v1.4.0 adds the optional
-**E-Sys installation folder** field for key derivation; it builds on v1.3.0 (experimental
-coding restore checkbox), v1.2.0 (single app, INI + SWFL-only modes) and v1.1.0.
+**Windows downloads:** [GitHub Release v1.5.0](https://github.com/BimmerSLO/entrynav1/releases/tag/v1.5.0)
+— SSH Exploiter only (EXE, launcher, ZIP and SHA-256 checksums). v1.5.0 adds two more
+SWFL_00002465 EVFS profiles (`130_008_003`, `130_009_004`) and builds on v1.4.0
+(E-Sys installation folder field), v1.3.0 (experimental coding restore checkbox),
+v1.2.0 (single app, INI + SWFL-only modes) and v1.1.0.
 
 SSH-enable tooling for the first-generation BMW/MINI **EntryNav1** (`HU_ENTRYNAV`,
 ARMv7 Linux, software 130.026.001). The repository contains:
@@ -19,7 +20,7 @@ ARMv7 Linux, software 130.026.001). The repository contains:
   SWFL_00002465-only folder, read the HU, verify the BTLD/SWFL match, derive or load L3/L4
   keys, verify the root password against the EVFS crypt hash, then patch and unlock;
 - the shared Python unlock/restore core and offline EVFS builder;
-- an offline EVFS **builder for all three PSdZData `swfl_00002465` versions**.
+- an offline EVFS **builder for all five supported PSdZData `swfl_00002465` versions**.
 
 No BMW firmware, L3/L4 keys, passwords, VINs or other private data are in this repository.
 SSH Exploiter derives L3/L4 from the selected PSdZData at runtime by default. Optionally,
@@ -28,21 +29,23 @@ SSH Exploiter derives L3/L4 from the selected PSdZData at runtime by default. Op
 prompt. It reads the root password hash from the stock EVFS.
 
 > **Status and risk.** The 130_026_001 profile and the full procedure were executed manually on
-> our bench unit on 2026-12-29. The 010_006_019 and 130_016_001 patches are built offline and
-> hash-verified but have **not been flashed on a unit**. The new CLI/GUI wrapper has not yet
+> our bench unit on 2026-12-29. The 010_006_019, 130_008_003, 130_009_004 and 130_016_001 patches
+> are built offline and hash-verified but have **not been flashed on a unit**. The new CLI/GUI wrapper has not yet
 > been run end-to-end on a live HU (it was offline when this release was prepared). This is
 > not a supported BMW procedure. Use only on your own bench hardware, with a tested E‑Sys /
 > stock-SWFL recovery path and stable power.
 
 ## Supported EVFS versions
 
-All three `swfl_00002465` versions present in our PSdZData tree are handled. The builder selects
+All five `swfl_00002465` versions from our PSdZData collections are handled. The builder selects
 the profile from the SHA-256 of the stock SWFL you supply.
 
 | EVFS version | debug manager | stock SHA-256 | patched SWFL SHA-256 | status |
 |---|---|---|---|---|
-| `010_006_019` | `debug_mode_manager-3.5.0` | `85163e65…222227` | `f18c8bb9…de18b6` | offline-built, not flashed |
-| `130_016_001` | `debug_mode_manager-3.9.0` | `7c822251…8f92023` | `bcdc06fb…0f6dd870` | offline-built, not flashed |
+| `010_006_019` | `debug_mode_manager-3.5.0` | `85163e65…b9722227` | `f18c8bb9…82de18b6` | offline-built, not flashed |
+| `130_008_003` | `debug_mode_manager-3.9.0` | `d7e1df20…b325096a` | `05e2e0c0…91eb660e` | offline-built, not flashed |
+| `130_009_004` | `debug_mode_manager-3.9.0` | `86e8385c…8c66776e` | `5c378241…bc7fa0c8` | offline-built, not flashed |
+| `130_016_001` | `debug_mode_manager-3.9.0` | `7c822251…89f92023` | `bcdc06fb…0f6dd870` | offline-built, not flashed |
 | `130_026_001` | `debug_mode_manager-3.9.0` | `6ed24c48…ae233eb7` | `a44b39fb…0d82e7d5` | bench-verified path |
 
 Full hashes are in [docs/PATCH_REPORT.md](docs/PATCH_REPORT.md).
@@ -55,9 +58,9 @@ Two version-specific details:
 
 - **3.5.0** needs the equivalent return stub `mov r0,#0; mov pc,lr` rather than
   `mov r0,#0; bx lr`, because its LZO block + 2040-byte aligned slot has zero spare bytes.
-- **130_016_001** needs LZMA preset 7 (16 MiB dictionary) to fit the fixed 30,241,120-byte
-  stream slot; default 8 MiB dictionary is slightly too large. It is a valid standard LZMA
-  stream and round-trips, but that version has not been booted on hardware yet.
+- **130_008_003, 130_009_004 and 130_016_001** need LZMA preset 7 (16 MiB dictionary) to fit
+  their fixed stream slots; the default 8 MiB dictionary is slightly too large. They are valid
+  standard LZMA streams and round-trip, but these versions have not been booted on hardware yet.
 
 ## SSH Exploiter — the desktop app
 
@@ -144,7 +147,7 @@ An INI is optional: choose it in the app to use your own L3/L4 keys and SSH pass
 
 ![SSH Exploiter preview](docs/images/ssh_exploiter_preview.png)
 
-Offline checks with the real PSdZData confirm the three SWFL versions, exact L3/L4 key
+Offline checks with the real PSdZData confirm the five SWFL versions, exact L3/L4 key
 derivation, shadow-hash extraction and DES password verification. The live Connect/Read HU
 path could not be re-tested because the bench HU was offline; the HU inventory screen was
 smoke-tested with synthetic SVK data.
@@ -258,9 +261,9 @@ $env:ENTRYNAV1_STOCK_SWFL_DIR = 'C:\Data\psdzdata\swe\swfl'
 python -m unittest discover -s tests -v
 ```
 
-The builder tests read the three stock SWFL files from that directory and verify their expected
-patched hashes. Without the environment variable those tests are skipped; INI and inventory
-parser tests still run.
+The builder tests read the stock SWFL files from that directory and verify their expected
+patched hashes (point it at a folder holding all five to cover every profile). Without the
+environment variable those tests are skipped; INI and inventory parser tests still run.
 
 ## How the unlock works
 
@@ -288,7 +291,7 @@ The exact stock-switch test: `0x0486 % 0x269 == 0x21D` -> debug branch.
 | `entrynav1_coding.py` | Experimental UDS coding backup/restore (0x3000–0x3007, 0x37FE timestamp, readback check). |
 | `entrynav1_compat.py` | Sanitized JSON compatibility-report builder (SVK/F15A/support decision; no VIN or secrets). |
 | `entrynav1_ssh_unlock.py` | CLI + shared unlock/inspect core. |
-| `entrynav1_evfs_patch.py` | EVFS profile table and offline patched-SWFL builder (3 versions). |
+| `entrynav1_evfs_patch.py` | EVFS profile table and offline patched-SWFL builder (5 versions). |
 | `entrynav1_evfs_discover.py` | Maintainer aid: locate/examine the debug-manager candidate in a future stock EVFS. |
 | `entrynav1_uds.py` | HSFZ/UDS transport, SVK, VIN (F190), L3 auth, flash-prep. |
 | `entrynav1_config.py` | INI reader for connection, SSH and inline/path L3/L4 keys. |

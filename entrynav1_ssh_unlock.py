@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """EntryNav1 (HU_ENTRYNAV, 130.026.001) automated SSH unlock.
 
-Supported EVFS: SWFL_00002465 versions 010_006_019, 130_016_001 and 130_026_001.
+Supported EVFS: SWFL_00002465 010_006_019, 130_008_003, 130_009_004, 130_016_001, 130_026_001.
 Bench-verified flow (2026-12-29, BTLD 00001ABA, EVFS SWFL_00002465_130_026_001):
 
   1. Build a patched EVFS SWFL from your own stock SWFL (no firmware is shipped).
@@ -714,7 +714,8 @@ def add_network_args(p):
 
 def add_ssh_args(p, need_flash=True):
     p.add_argument("--stock-swfl", type=pathlib.Path, required=need_flash,
-                   help="stock swfl_00002465.bin.<version> from your PSdZData (010_006_019, 130_016_001 or 130_026_001)")
+                   help="stock swfl_00002465.bin.<version> from your PSdZData (%s)"
+                        % ", ".join(EVFS_VERSIONS))
     p.add_argument("--l3-key", type=pathlib.Path, required=need_flash,
                    help="your own BTLD 00001ABA L3 key file (never included)")
     p.add_argument("--work-dir", type=pathlib.Path, default=pathlib.Path("work"))

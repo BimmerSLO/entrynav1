@@ -1,18 +1,20 @@
 # Technical notes
 
-> **Multi-version update (2026-12-30):** the builder now supports all three PSdZData
-> `swfl_00002465` versions: `010_006_019`, `130_016_001` and `130_026_001`.
+> **Multi-version update (2026-12-30):** the builder now supports five PSdZData
+> `swfl_00002465` versions: `010_006_019`, `130_008_003`, `130_009_004`, `130_016_001`
+> and `130_026_001`.
 > See [PATCH_REPORT.md](PATCH_REPORT.md) for the complete per-version offsets, stubs,
 > compression settings and hashes. The detailed values below are for the bench-verified
-> **130_026_001** profile; the same UBIFS-block reasoning applies to all three.
+> **130_026_001** profile; the same UBIFS-block reasoning applies to all five.
 
 ## Target
 
 - Head unit: first-generation EntryNav1 (`HU_ENTRYNAV`), Magneti Marelli, NVIDIA Tegra
 - Kernel: `3.1.10-WR3.0.2ax_standard` (TEGRA_R19064A), ARMv7, hard-float, glibc 2.15
-- Software: 130.026.001 (all three profiles are `SWFL_00002465_*`)
+- Software: 130.026.001 (all five profiles are `SWFL_00002465_*`)
 - BTLD: `00001ABA 130.026.001`
-- EVFS: `SWFL_00002465_130_026_001` (bench-verified reference); also `010_006_019` and `130_016_001`
+- EVFS: `SWFL_00002465_130_026_001` (bench-verified reference); also `010_006_019`,
+  `130_008_003`, `130_009_004` and `130_016_001`
 - HWEL: `00001703 004.002.001`
 - `/bin/debug_mode_manager-3.9.0`: ARM 32-bit ELF, 29,052 bytes (3.5.0 is 210,524 bytes)
 

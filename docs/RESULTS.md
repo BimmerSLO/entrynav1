@@ -193,3 +193,20 @@ E-Sys* installs. When an INI supplies both L3/L4, the field is ignored and no re
 is needed. Added two tests (valid explicit dir and direct jar; invalid explicit path fails
 without fallback); the full suite is now 38 tests. Frozen GUI will be rechecked after the
 v1.4.0 build.
+
+## Additional PSdZData 4.02.13 EVFS builds (2026-12-30)
+
+A user-supplied collection contained two previously unseen SWFL_00002465 images:
+`130_008_003` and `130_009_004` (PSdZData 4.02.13). Both have exactly one debug-manager
+signature candidate at node offset `0x1C69E8`, the expected block offset 3104, and
+`debug_mode_manager-3.9.0` (29,052 bytes). The original stub at file offset 0x2C20 matches;
+the canonical `mov r0,#0; bx lr` patch fits. Both need LZMA preset 7 to fit their fixed stream
+slots. Their stock debug-manager binaries differ from the prior three builds and from each
+other, so each has its own hashes.
+
+Added both SHA-256 stock profiles (with original/patched manager hashes and patched SWFL
+hashes) to `entrynav1_evfs_patch.py`; both build and round-trip exactly. Discovery now
+reports `known_profile_version` for each. They remain **offline-built/hash-verified only**;
+neither has been flashed. Supported EVFS versions are now five (still only 130_026_001
+bench-verified). The standard 38-test suite passes; the builder check covers all five when
+pointed at an aggregated stock directory.

@@ -16,7 +16,8 @@ from entrynav1_evfs_patch import (  # noqa: E402
 
 class EvfsBuilderTest(unittest.TestCase):
     def test_profile_table(self):
-        self.assertEqual(set(EVFS_VERSIONS), {"010_006_019", "130_016_001", "130_026_001"})
+        self.assertEqual(set(EVFS_VERSIONS),
+                         {"010_006_019", "130_008_003", "130_009_004", "130_016_001", "130_026_001"})
         self.assertEqual(len(ORIGINAL_DEBUG_STUB), 8)
         for version, p in EVFS_VERSIONS.items():
             self.assertEqual(p["version"], version)
