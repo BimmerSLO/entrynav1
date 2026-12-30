@@ -1,0 +1,621 @@
+#!/usr/bin/env python3
+"""EntryNav1 (HU_ENTRYNAV, 130.026.001) automated SSH unlock.
+
+Tested flow (2026-12-29, BTLD 00001ABA, EVFS SWFL_00002465_130_026_001):
+
+  1. Build a patched EVFS SWFL from your own stock SWFL (no firmware is shipped).
+  2. Flash the patched EVFS over UDS (session 02 + L3 + F15A + RequestDownload).
+  3. Catch the brief root SSH window after the reset (patched check_debug_mode
+     makes the EVFS choose the Linux-debug branch).
+  4. Write /var/opt/firewall/switch = 04 86 and restore the original
+     debug_mode_manager-3.9.0 bytes from the downloaded running file.
+  5. Reboot.  The stock EVFS then selects debug mode from the switch, starts
+     sshd, and FIS stays valid because the debug manager is the original file.
+
+This script does not contain or download L3 keys, BMW firmware, passwords or
+SSH host private keys.  Supply your own paths and enter the root password.
+"""
+from __future__ import annotations
+
+import argparse
+import getpass
+import hashlib
+import os
+import pathlib
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import types
+
+from entrynav1_evfs_patch import (
+    DEBUG_MANAGER_OFFSET,
+    DEBUG_MANAGER_PATH,
+    DEBUG_MANAGER_SIZE,
+    ORIGINAL_DEBUG_MANAGER_MD5,
+    ORIGINAL_DEBUG_MANAGER_SHA256,
+    ORIGINAL_DEBUG_STUB,
+    PATCHED_DEBUG_MANAGER_MD5,
+    PATCHED_DEBUG_STUB,
+    PATCHED_SHA256,
+    STOCK_SHA256,
+    EvfsPatchError,
+    build_patched_swfl,
+)
+from entrynav1_uds import (
+    HU,
+    HsfzClient,
+    ProtocolError,
+    discover_gateways,
+    enter_and_authenticate,
+    format_entry,
+    parse_svk,
+)
+
+BTLD_EXPECTED = "00001ABA"
+EVFS_EXPECTED = "SWFL_00002465_130_026_001"
+F15A_DEFAULT = bytes.fromhex("26 12 29 8F 04 D2 01 00 00 10 00 00 00")
+SWITCH_PATH = "/var/opt/firewall/switch"
+SWITCH_BYTES = b"\x04\x86"
+SWITCH_MD5 = hashlib.md5(SWITCH_BYTES).hexdigest()
+RSA_READ_CHUNK = 2
+
+
+def say(msg=""):
+    print(msg, flush=True)
+
+
+def must(client, request, expected_prefix, label):
+    r = client.request(HU, request, expected_prefix)
+    say("  %-28s -> %s" % (label, r.hex(" ")))
+    return r
+
+
+def find_first_executable(*names):
+    for name in names:
+        if not name:
+            continue
+        p = pathlib.Path(name)
+        if p.is_file():
+            return str(p)
+        q = shutil.which(name)
+        if q:
+            return q
+    return None
+
+
+def resolve_gateway(args):
+    if args.gateway:
+        return args.gateway
+    say("discovering ENET gateway (UDP 6811)...")
+    found = discover_gateways(getattr(args, "local_ip", None))
+    for ip, _ in found:
+        say("  gateway %s" % ip)
+    if len(found) != 1:
+        raise ProtocolError("expected exactly one gateway, found %d; pass --gateway" % len(found))
+    return found[0][0]
+
+
+def ssh_port(ip, timeout=1.5):
+    s = socket.socket()
+    s.settimeout(timeout)
+    try:
+        return s.connect_ex((ip, 22)) == 0
+    finally:
+        s.close()
+
+
+def read_hu_ip(client):
+    return __import__("entrynav1_uds").parse_hu_ip(
+        client.request(HU, bytes.fromhex("22 17 2A"), bytes.fromhex("62 17 2A"))
+    )
+
+
+def read_svk(client):
+    return parse_svk(client.request(HU, bytes.fromhex("22 F1 01"), bytes.fromhex("62 F1 01")))
+
+
+def assert_supported_inventory(entries):
+    names = [format_entry(e) for e in entries]
+    if BTLD_EXPECTED not in [n.split("_")[1] for n in names if n.startswith("BTLD_")]:
+        raise ProtocolError("this tool requires BTLD_%s" % BTLD_EXPECTED)
+    if EVFS_EXPECTED not in names:
+        raise ProtocolError("this tool requires %s; unit reports: %s" %
+                            (EVFS_EXPECTED, ", ".join(n for n in names if n.startswith("SWFL_"))))
+    say("inventory check: BTLD %s and %s present (%d SVK entries)" %
+        (BTLD_EXPECTED, EVFS_EXPECTED, len(entries)))
+
+
+def preflight_client(client, args):
+    say("reading SVK")
+    entries = read_svk(client)
+    for e in entries:
+        say("  %s" % format_entry(e))
+    assert_supported_inventory(entries)
+    ip = read_hu_ip(client)
+    say("HU IP: %s" % ip)
+    if ip and ip != "0.0.0.0":
+        say("SSH port 22: %s" % ("OPEN (already unlocked)" if ssh_port(ip) else "closed"))
+    return entries, ip
+
+
+def flash_segment(client, addr, data, label):
+    say("FLASH %s addr=0x%08X len=%d" % (label, addr, len(data)))
+    req = b"\x34\x00\x44" + addr.to_bytes(4, "big") + len(data).to_bytes(4, "big")
+    r = must(client, req, b"\x74", "RequestDownload")
+    if len(r) < 6:
+        raise ProtocolError("short RequestDownload response")
+    max_block = int.from_bytes(r[-2:], "big")
+    chunk_size = max_block - 2
+    if chunk_size <= 0:
+        raise ProtocolError("bad max_block %d" % max_block)
+    say("  max_block=%d chunk_data=%d" % (max_block, chunk_size))
+    seq = 1
+    off = 0
+    blocks = 0
+    t0 = time.time()
+    while off < len(data):
+        chunk = data[off:off + chunk_size]
+        pdu = b"\x36" + bytes([seq]) + chunk
+        client.request(HU, pdu, bytes([0x76, seq]))
+        off += len(chunk)
+        blocks += 1
+        if blocks % 256 == 0 or off == len(data):
+            say("  block %4d seq=%3d sent=%d/%d %.1fs" %
+                (blocks, seq, off, len(data), time.time() - t0))
+        seq = (seq + 1) & 0xFF
+    must(client, b"\x37", b"\x77", "RequestTransferExit")
+    say("  transferred %d blocks in %.1fs" % (blocks, time.time() - t0))
+
+
+def run_flash(client, image, args, known_good=True):
+    """Flash the three EVFS segments after session-02/L3 and the F15A record."""
+    header = image[:8]
+    stream = image[8:8 + 0x01CD2BD6]
+    desc = image[8 + 0x01CD2BD6:]
+    if len(stream) != 0x01CD2BD6 or len(desc) != 0x18C:
+        raise ProtocolError("bad EVFS SWFL split")
+    ns = types.SimpleNamespace(
+        programming=True, flash_prep=True, wait=45.0, reset_wait=40.0,
+        tester_id="FFFFFFFF", expect_btld=BTLD_EXPECTED,
+    )
+    prep_state = {"prep": False}
+    try:
+        enter_and_authenticate(client, args.l3_key, ns, prep_state, log=say)
+        say("L3 programming auth OK")
+        must(client, bytes.fromhex("22 2504"), bytes.fromhex("62 2504"), "read flash timing 1")
+        must(client, args.f15a, bytes.fromhex("6E F15A"), "F15A fingerprint")
+        must(client, bytes.fromhex("22 2504"), bytes.fromhex("62 2504"), "read flash timing 2")
+        must(client, bytes.fromhex("31 01 FF00 02 40 07 FF FE 00 06"),
+             bytes.fromhex("71 01 FF00"), "EraseMemory EVFS")
+        flash_segment(client, 0x03500000, header, "header[8]")
+        flash_segment(client, 0x03500020, stream, "LZMA UBI stream")
+        flash_segment(client, 0x07FFFE00, desc, "SWE descriptor[396]")
+        try:
+            r = client.request(HU, bytes.fromhex(
+                "31 01 02 02 12 40 07 FF FE 00 00 00"), bytes.fromhex("71 01 02 02"))
+            say("CheckMemory response: %s" % r.hex(" "))
+            if known_good and r[4:5] != b"\x00":
+                say("CheckMemory is not 00 after the temporary patch (expected: SWE descriptor kept stock)")
+        except Exception as exc:
+            say("CheckMemory result: %r" % exc)
+        say("sending reset 11 01")
+        try:
+            client.request(HU, bytes.fromhex("11 01"), bytes.fromhex("51 01"))
+        except Exception as exc:
+            say("reset response (%s) - the link usually closes" % type(exc).__name__)
+        return
+    except Exception:
+        try:
+            client.request(HU, bytes.fromhex("10 01"), bytes.fromhex("50 01"))
+        except Exception:
+            pass
+        raise
+
+
+def wait_for_ssh_window(gateway, tester, timeout, label="SSH window"):
+    """Poll HU IP via gateway, then TCP 22. Return the first SSH IP, or None."""
+    start = time.monotonic()
+    while time.monotonic() - start < timeout:
+        ip = None
+        try:
+            with HsfzClient(gateway, timeout=3.0, tester=tester) as c:
+                r = c.request(HU, bytes.fromhex("22 F1 86"), bytes.fromhex("62 F1 86"))
+                ipx = __import__("entrynav1_uds").parse_hu_ip(
+                    c.request(HU, bytes.fromhex("22 17 2A"), bytes.fromhex("62 17 2A")))
+            if ipx and ipx != "0.0.0.0":
+                ip = ipx
+                if ssh_port(ip):
+                    say("%s at %s after %.1fs (F186=%s)" %
+                        (label, ip, time.monotonic() - start, r.hex(" ")))
+                    return ip
+        except Exception:
+            pass
+        time.sleep(1.0)
+    return None
+
+
+def find_password(args):
+    if getattr(args, "_password", None):
+        return args._password
+    password = None
+    if getattr(args, "password_file", None):
+        password = pathlib.Path(args.password_file).read_text(encoding="utf-8").splitlines()[0].strip()
+    if not password:
+        password = os.environ.get("ENTRYNAV1_SSH_PASSWORD")
+    if not password:
+        password = getpass.getpass("EntryNav1 root SSH password (not stored): ")
+    if not password:
+        raise RuntimeError("empty SSH password")
+    return password
+
+
+def resolve_hostkey(ip, args):
+    if getattr(args, "hostkey", None):
+        return args.hostkey
+    keyscan = shutil.which("ssh-keyscan")
+    keygen = shutil.which("ssh-keygen")
+    if not keyscan or not keygen:
+        raise RuntimeError("ssh-keyscan/ssh-keygen not found; install OpenSSH client or pass --hostkey")
+    p = subprocess.run([keyscan, "-T", "5", "-t", "rsa", "-p", "22", ip],
+                       capture_output=True, timeout=15)
+    text = p.stdout
+    if b"ssh-" not in text:
+        raise RuntimeError("ssh-keyscan returned no host key for %s" % ip)
+    with tempfile.NamedTemporaryFile("wb", suffix=".known_hosts", delete=False) as f:
+        f.write(text)
+        tmp = pathlib.Path(f.name)
+    try:
+        q = subprocess.run([keygen, "-lf", str(tmp), "-E", "sha256"], capture_output=True, timeout=15)
+        m = re.search(rb"(SHA256:[A-Za-z0-9+/=]+)", q.stdout)
+        if not m:
+            raise RuntimeError("could not get SHA256 host-key fingerprint from ssh-keygen")
+        return m.group(1).decode()
+    finally:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+
+
+def ssh_env(args, ip, password, hostkey):
+    plink = find_first_executable(getattr(args, "plink", None),
+                                   "plink.exe", "plink", r"C:\Program Files\PuTTY\plink.exe")
+    pscp = find_first_executable(getattr(args, "pscp", None),
+                                  "pscp.exe", "pscp", r"C:\Program Files\PuTTY\pscp.exe")
+    if not plink or not pscp:
+        raise RuntimeError("PuTTY plink.exe and pscp.exe are required (or pass --plink/--pscp)")
+    return plink, pscp
+
+
+def plink_run(plink, hostkey, password, ip, script_path, timeout):
+    try:
+        return subprocess.run([plink, "-batch", "-hostkey", hostkey, "-pw", password,
+                               "root@" + ip, "-m", str(script_path)],
+                              capture_output=True, timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        return exc
+
+
+def pscp_run(pscp, hostkey, password, args, timeout=90):
+    try:
+        return subprocess.run([pscp, "-batch", "-hostkey", hostkey, "-pw", password, "-P", "22"] + args,
+                              capture_output=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("pscp timed out") from None
+
+
+def root_window_actions(ip, args, password):
+    """Run on the just-booted patched EVFS: write switch, restore original bytes, verify."""
+    say("root window at %s - connecting via SSH" % ip)
+    hostkey = resolve_hostkey(ip, args)
+    plink, pscp = ssh_env(args, ip, password, hostkey)
+    with tempfile.TemporaryDirectory(prefix="entrynav1-root-") as td:
+        td = pathlib.Path(td)
+        dm = td / "debug_mode_manager.patched"
+        say("  downloading current debug_mode_manager...")
+        r = pscp_run(pscp, hostkey, password, ["root@%s:%s" % (ip, DEBUG_MANAGER_PATH), str(dm)])
+        if r.returncode != 0:
+            raise RuntimeError("pscp download failed: %s" % r.stderr.decode("utf-8", "replace")[-500:])
+        raw = bytearray(dm.read_bytes())
+        if len(raw) != DEBUG_MANAGER_SIZE or hashlib.md5(raw).hexdigest() != PATCHED_DEBUG_MANAGER_MD5:
+            raise RuntimeError("unexpected debug_manager in root window (not the patched build)")
+        if raw[DEBUG_MANAGER_OFFSET:DEBUG_MANAGER_OFFSET + 8] != PATCHED_DEBUG_STUB:
+            raise RuntimeError("patched debug stub not at expected offset")
+        raw[DEBUG_MANAGER_OFFSET:DEBUG_MANAGER_OFFSET + 8] = ORIGINAL_DEBUG_STUB
+        if hashlib.sha256(raw).hexdigest() != ORIGINAL_DEBUG_MANAGER_SHA256:
+            raise RuntimeError("local byte reverse did not produce the original manager")
+        orig = td / "debug_manager-3.9.0.orig"
+        orig.write_bytes(raw)
+        say("  uploading original debug manager to /tmp/dm.orig...")
+        r = pscp_run(pscp, hostkey, password, [str(orig), "root@%s:/tmp/dm.orig" % ip])
+        if r.returncode != 0:
+            raise RuntimeError("pscp upload failed: %s" % r.stderr.decode("utf-8", "replace")[-500:])
+        script = td / "root_actions.sh"
+        script.write_text(
+            "echo ENTRYNAV1_ROOT_ID=$(id -u)\n"
+            "cur=$(md5sum %s | cut -d ' ' -f 1)\n"
+            "echo ENTRYNAV1_DM_BEFORE=$cur\n"
+            "[ \"$cur\" = \"%s\" ] || { echo ENTRYNAV1_ERROR_BAD_START_STATE; exit 11; }\n"
+            "mkdir -p /var/opt/firewall\n"
+            "printf '\\004\\206' > %s\n"
+            "chmod 644 %s\n"
+            "echo ENTRYNAV1_SWITCH_SIZE=$(wc -c < %s)\n"
+            "echo -n ENTRYNAV1_SWITCH_HEX=; hexdump -C -n 2 %s\n"
+            "cat /tmp/dm.orig > %s\n"
+            "sync\n"
+            "new=$(md5sum %s | cut -d ' ' -f 1)\n"
+            "echo ENTRYNAV1_DM_AFTER=$new\n"
+            "[ \"$new\" = \"%s\" ] || { echo ENTRYNAV1_ERROR_RESTORE_MISMATCH; exit 12; }\n"
+            "[ \"$(id -u)\" = 0 ] || exit 13\n"
+            "echo ENTRYNAV1_ROOT_WINDOW_OK\n"
+            % (DEBUG_MANAGER_PATH, PATCHED_DEBUG_MANAGER_MD5, SWITCH_PATH, SWITCH_PATH,
+               SWITCH_PATH, SWITCH_PATH, DEBUG_MANAGER_PATH, DEBUG_MANAGER_PATH,
+               ORIGINAL_DEBUG_MANAGER_MD5),
+            encoding="ascii")
+        r = plink_run(plink, hostkey, password, ip, script, 60)
+        if isinstance(r, subprocess.TimeoutExpired):
+            raise RuntimeError("root action command timed out")
+        out = r.stdout.decode("utf-8", "replace")
+        err = r.stderr.decode("utf-8", "replace")
+        say(out[-1800:])
+        if "ENTRYNAV1_ROOT_WINDOW_OK" not in out:
+            raise RuntimeError("root window actions did not report success: %s" % err[-500:])
+        if "04 86" not in out:
+            raise RuntimeError("switch content was not 04 86")
+        say("switch + original debug manager installed; rebooting")
+        try:
+            subprocess.run([plink, "-batch", "-hostkey", hostkey, "-pw", password,
+                            "root@" + ip, "sync; /sbin/reboot"],
+                           capture_output=True, timeout=15)
+        except Exception:
+            pass
+        return hostkey
+
+
+def verify_after_reboot(ip, args, password, hostkey=None):
+    if not hostkey:
+        hostkey = resolve_hostkey(ip, args)
+    plink, _ = ssh_env(args, ip, password, hostkey)
+    with tempfile.TemporaryDirectory(prefix="entrynav1-verify-") as td:
+        path = pathlib.Path(td) / "verify.sh"
+        path.write_text(
+            "cat /proc/uptime\n"
+            "md5sum %s\n"
+            "hexdump -C -n 2 %s\n"
+            "%s status\n"
+            "/usr/bin/fis_client get_scan_status 2>/dev/null || true\n"
+            % (DEBUG_MANAGER_PATH, SWITCH_PATH, DEBUG_MANAGER_PATH), encoding="ascii")
+        try:
+            r = subprocess.run([plink, "-batch", "-hostkey", hostkey, "-pw", password,
+                                "root@" + ip, "-m", str(path)], capture_output=True, timeout=30)
+        except Exception as exc:
+            say("post-reboot verify exception: %s" % type(exc).__name__)
+            return False
+        out = r.stdout.decode("utf-8", "replace")
+        say(out[-1200:])
+        return ORIGINAL_DEBUG_MANAGER_MD5 in out and "04 86" in out
+
+
+def wait_normal_boot(gateway, tester, seconds):
+    start = time.monotonic()
+    while time.monotonic() - start < seconds:
+        try:
+            with HsfzClient(gateway, timeout=3.0, tester=tester) as c:
+                r = c.request(HU, bytes.fromhex("22 F1 86"), bytes.fromhex("62 F1 86"))
+                ip = __import__("entrynav1_uds").parse_hu_ip(
+                    c.request(HU, bytes.fromhex("22 17 2A"), bytes.fromhex("62 17 2A")))
+            if ip and ip != "0.0.0.0" and ssh_port(ip):
+                say("normal boot complete: %s (F186=%s)" % (ip, r.hex(" ")))
+                return ip
+        except Exception:
+            pass
+        time.sleep(2.0)
+    return None
+
+
+def build_or_load_patched(args):
+    stock = pathlib.Path(args.stock_swfl).read_bytes()
+    say("building patched EVFS from stock SWFL...")
+    patched = build_patched_swfl(stock)
+    say("  stock SHA-256:   %s" % STOCK_SHA256)
+    say("  patched SHA-256: %s" % hashlib.sha256(patched).hexdigest())
+    if hashlib.sha256(patched).hexdigest() != PATCHED_SHA256:
+        say("WARNING: builder output differs from the reference patched SHA; continuing with verified round-trip")
+    out = pathlib.Path(args.work_dir) if getattr(args, "work_dir", None) else None
+    if out:
+        out.mkdir(parents=True, exist_ok=True)
+        p = out / "swfl_00002465_patched.bin"
+        p.write_bytes(patched)
+        say("  wrote", p)
+    return patched
+
+
+def cmd_build(args):
+    patched = build_or_load_patched(args)
+    if not getattr(args, "work_dir", None):
+        out = pathlib.Path("swfl_00002465_patched.bin")
+        out.write_bytes(patched)
+        say("wrote", out)
+    return 0
+
+
+def cmd_preflight(args):
+    gateway = resolve_gateway(args)
+    with HsfzClient(gateway, timeout=args.timeout, pending_timeout=args.pending_timeout,
+                    tester=int(args.tester_address, 16)) as c:
+        preflight_client(c, args)
+    return 0
+
+
+def connect_for(args):
+    gw = resolve_gateway(args)
+    return gw, HsfzClient(gw, timeout=args.timeout, pending_timeout=args.pending_timeout,
+                          tester=int(args.tester_address, 16))
+
+
+def cmd_unlock(args):
+    gateway, client = connect_for(args)
+    password = None
+    try:
+        with client as c:
+            _entries, ip = preflight_client(c, args)
+            if ip and ssh_port(ip):
+                say("SSH is already open at %s; no changes needed." % ip)
+                return 0
+            if args.preflight:
+                return 0
+            password = find_password(args)
+            patched = build_or_load_patched(args)
+            if not args.yes:
+                say("This will erase and reflash the EVFS of the connected HU, then create a temporary")
+                say("root window. Type UNLOCK to continue (run with --yes for non-interactive).")
+                if input("confirm> ").strip() != "UNLOCK":
+                    say("aborted")
+                    return 2
+            say("flashing patched EVFS over UDS...")
+            run_flash(c, patched, args)
+    except (ProtocolError, TimeoutError, OSError, EvfsPatchError) as exc:
+        say("STOP: %s" % exc)
+        return 2
+    except Exception as exc:
+        say("STOP: %s: %s" % (type(exc).__name__, exc))
+        return 2
+
+    say("waiting for temporary SSH window after reset...")
+    ip = wait_for_ssh_window(gateway, int(args.tester_address, 16), args.window_timeout)
+    if not ip:
+        say("ERROR: SSH window did not open. Do not keep retrying blindly; reflash stock EVFS")
+        say("with the restore command or a full E-Sys HU update.")
+        return 3
+    hostkey = root_window_actions(ip, args, password)
+    say("waiting for stable debug boot...")
+    time.sleep(args.post_reboot_delay)
+    ip2 = wait_normal_boot(gateway, int(args.tester_address, 16), args.reboot_timeout)
+    if not ip2:
+        say("ERROR: SSH did not come back after reboot")
+        return 4
+    ok = verify_after_reboot(ip2, args, password, hostkey)
+    say("FINAL: SSH %s at %s | state %s" % ("OK" if ok else "UNVERIFIED", ip2,
+                                              "stock EVFS + stock debug_manager + switch"))
+    return 0 if ok else 5
+
+
+def cmd_root_window(args):
+    if not args.gateway:
+        say("STOP: root-window needs --gateway for the post-reboot check")
+        return 2
+    gateway = resolve_gateway(args)
+    tester = int(args.tester_address, 16)
+    password = find_password(args)
+    ip = args.ssh_ip
+    if not ip:
+        say("waiting for SSH window...")
+        ip = wait_for_ssh_window(gateway, tester, args.window_timeout)
+    if not ip:
+        say("no SSH window")
+        return 2
+    hostkey = root_window_actions(ip, args, password)
+    say("rebooting into stable debug mode...")
+    time.sleep(args.post_reboot_delay)
+    ip2 = wait_normal_boot(gateway, tester, args.reboot_timeout) if gateway else None
+    if not ip2:
+        say("reboot: SSH did not come back")
+        return 4
+    ok = verify_after_reboot(ip2, args, password, hostkey)
+    say("FINAL: SSH %s at %s" % ("OK" if ok else "UNVERIFIED", ip2))
+    return 0 if ok else 5
+
+
+def cmd_restore(args):
+    gateway, client = connect_for(args)
+    stock = pathlib.Path(args.stock_swfl).read_bytes()
+    if hashlib.sha256(stock).hexdigest() != STOCK_SHA256:
+        say("warning: given SWFL is not the known stock SHA; refusing to flash")
+        return 2
+    with client as c:
+        preflight_client(c, args)
+        if not args.yes and input("Type RESTORE to reflash the stock EVFS> ").strip() != "RESTORE":
+            return 2
+        run_flash(c, stock, args, known_good=False)
+    say("stock EVFS written; unit should return to normal field mode after reboot")
+    return 0
+
+
+def add_network_args(p):
+    p.add_argument("--gateway", help="HSFZ gateway IPv4 (or direct HU IP); autodiscover if omitted")
+    p.add_argument("--local-ip", help="bind local adapter IPv4 when discovering")
+    p.add_argument("--tester-address", default="F4", help="HSFZ tester address (default F4)")
+    p.add_argument("--timeout", type=float, default=10.0)
+    p.add_argument("--pending-timeout", type=float, default=60.0)
+
+
+def add_ssh_args(p, need_flash=True):
+    p.add_argument("--stock-swfl", type=pathlib.Path, required=need_flash,
+                   help="stock swfl_00002465.bin.130_026_001 from your PSdZData")
+    p.add_argument("--l3-key", type=pathlib.Path, required=need_flash,
+                   help="your own BTLD 00001ABA L3 key file (never included)")
+    p.add_argument("--work-dir", type=pathlib.Path, default=pathlib.Path("work"))
+    p.add_argument("--f15a", type=lambda s: bytes.fromhex(s), default=F15A_DEFAULT)
+    p.add_argument("--password-file", help="optional first line of a local file (not committed)")
+    p.add_argument("--hostkey", help="optional pinned SSH SHA256 host-key fingerprint")
+    p.add_argument("--plink", help="path to plink.exe")
+    p.add_argument("--pscp", help="path to pscp.exe")
+    p.add_argument("--window-timeout", type=float, default=300.0)
+    p.add_argument("--reboot-timeout", type=float, default=300.0)
+    p.add_argument("--post-reboot-delay", type=float, default=15.0)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    b = sub.add_parser("build", help="build the patched EVFS SWFL offline from stock")
+    b.add_argument("stock_swfl", type=pathlib.Path)
+    b.add_argument("output", nargs="?", type=pathlib.Path, default=pathlib.Path("swfl_00002465_patched.bin"))
+    b.set_defaults(func=cmd_build)
+
+    pf = sub.add_parser("preflight", help="read-only check of unit inventory and SSH state")
+    add_network_args(pf); pf.set_defaults(func=cmd_preflight)
+
+    u = sub.add_parser("unlock", help="full automated SSH unlock")
+    add_network_args(u); add_ssh_args(u)
+    u.add_argument("--yes", action="store_true", help="do not ask for confirmation")
+    u.add_argument("--preflight", action="store_true", help="stop after read-only preflight")
+    u.set_defaults(func=cmd_unlock)
+
+    rw = sub.add_parser("root-window", help="resume at the existing root SSH window")
+    add_network_args(rw); add_ssh_args(rw); rw.add_argument("--ssh-ip")
+    rw.set_defaults(func=cmd_root_window)
+
+    r = sub.add_parser("restore", help="reflash the stock EVFS over UDS")
+    add_network_args(r); add_ssh_args(r)
+    r.add_argument("--yes", action="store_true")
+    r.set_defaults(func=cmd_restore)
+
+    args = ap.parse_args(argv)
+    if args.cmd == "build":
+        try:
+            patched = build_patched_swfl(args.stock_swfl.read_bytes())
+            args.output.write_bytes(patched)
+            say("wrote %s (%d bytes)" % (args.output, len(patched)))
+            return 0
+        except Exception as exc:
+            say("STOP: %s" % exc)
+            return 2
+    try:
+        return args.func(args)
+    except (ProtocolError, TimeoutError, OSError) as exc:
+        say("STOP: %s" % exc)
+        return 2
+    except Exception as exc:
+        say("STOP: %s: %s" % (type(exc).__name__, exc))
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
