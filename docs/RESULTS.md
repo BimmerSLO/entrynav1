@@ -95,3 +95,17 @@ The full 10-test suite passed (including the earlier builder/config/inventory te
 windowed), proving the bundled Crypto/cryptography/Pillow/passlib/lzo stack works. The
 frozen GUI was smoke-tested with real PSdZData plus a synthetic HU inventory; the live
 vehicle connect path could not be re-tested because the bench HU was offline.
+
+## PR #1 — per-car F15A and v1.0.1 refresh (2026-12-30)
+
+PR #1 (merged as `2ba6277`) replaces the static reference-car F15A default with the 13-byte
+long fingerprint read from the connected HU's F101 header (`parse_svk_fingerprint`). Unlock
+and restore refuse to flash if neither the F101 value nor an explicit `--f15a` / INI override
+is available. The full suite passed after the merge (17 tests OK) with the local PSdZData and
+test password environment.
+
+The v1.0.0 Windows EXE assets were built before that change and still contained the static
+F15A default. Both EXEs and the Windows ZIP packages were rebuilt from the merged code and
+published as the v1.0.1 release (SHA-256 checksums are attached there). The documentation and
+README download link now point at v1.0.1. No live vehicle flash was performed with either PR
+or the rebuilt binaries.
