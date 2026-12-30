@@ -109,3 +109,17 @@ F15A default. Both EXEs and the Windows ZIP packages were rebuilt from the merge
 published as the v1.0.1 release (SHA-256 checksums are attached there). The documentation and
 README download link now point at v1.0.1. No live vehicle flash was performed with either PR
 or the rebuilt binaries.
+
+## Compatibility reporting infrastructure (2026-12-30)
+
+Added `entrynav1_compat.py` and a **Save compatibility report…** button in SSH Exploiter.
+The read-only JSON report includes the complete SVK/HWEL/BTLD/SWFL inventory, the F101 F15A
+fingerprint, available PSdZData version lists and the support decision/errors. It works even
+when the unit is unsupported, which is the point: it lets owners of other EntryNav1
+hardware/software revisions contribute the evidence needed to add profiles. The report
+omits VIN, L3/L4 key values, root crypt hash, password and IP addresses.
+
+`docs/COMPATIBILITY.md` now records the real support boundary: BTLD 00001ABA + EVFS
+SWFL_00002465 only, with three versions (one bench-verified; two offline-only) and explicitly
+not all EntryNav1 variants. The test suite passed with 19 tests (2 new report-sanitization
+tests). The v1.1.0 release adds this report export to the public Windows build.

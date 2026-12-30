@@ -7,10 +7,10 @@
 > patch/unlock. If the HU's BTLD or SWFL_00002465 versions do not match the selected PSdZData,
 > the tool refuses the patch. This tool is not a replacement for the I-Step / PSdZData update.
 
-**Windows downloads:** [GitHub Release v1.0.1](https://github.com/BimmerSLO/entrynav1/releases/tag/v1.0.1)
-— SSH Exploiter, both ZIP packages, launchers and SHA-256 checksums. v1.0.1 includes
-[PR #1](https://github.com/BimmerSLO/entrynav1/pull/1): the per-car F15A fingerprint is read
-from F101 instead of using a fixed reference-car value. Do not use the older v1.0.0 binaries.
+**Windows downloads:** [GitHub Release v1.1.0](https://github.com/BimmerSLO/entrynav1/releases/tag/v1.1.0)
+— SSH Exploiter, both ZIP packages, launchers and SHA-256 checksums. v1.1.0 includes
+[PR #1](https://github.com/BimmerSLO/entrynav1/pull/1) (per-car F15A from F101) and the new
+**Save compatibility report…** export for owners of other EntryNav1 variants.
 
 SSH-enable tooling for the first-generation BMW/MINI **EntryNav1** (`HU_ENTRYNAV`,
 ARMv7 Linux, software 130.026.001). The repository contains:
