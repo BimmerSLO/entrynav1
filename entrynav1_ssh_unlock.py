@@ -48,12 +48,12 @@ from entrynav1_uds import (
     enter_and_authenticate,
     format_entry,
     parse_svk,
+    parse_svk_fingerprint,
     read_vin,
 )
 
 BTLD_EXPECTED = "00001ABA"
 EVFS_PART_NUMBER = 0x2465
-F15A_DEFAULT = bytes.fromhex("26 12 29 8F 04 D2 01 00 00 10 00 00 00")
 SWITCH_PATH = "/var/opt/firewall/switch"
 SWITCH_BYTES = b"\x04\x86"
 SWITCH_MD5 = hashlib.md5(SWITCH_BYTES).hexdigest()
@@ -111,12 +111,48 @@ def read_hu_ip(client):
 
 
 def read_svk(client):
-    return parse_svk(client.request(HU, bytes.fromhex("22 F1 01"), bytes.fromhex("62 F1 01")))
+    return read_f101(client)[0]
+
+
+def read_f101(client):
+    """Read F101 once and return (SVK entries, 13-byte F15A fingerprint or None)."""
+    raw = client.request(HU, bytes.fromhex("22 F1 01"), bytes.fromhex("62 F1 01"))
+    return parse_svk(raw), parse_svk_fingerprint(raw)
+
+
+def parse_f15a_arg(value):
+    """Accept 13 hex bytes, or blank/'auto' to read the car's F101 fingerprint."""
+    text = str(value).strip()
+    if text.lower() in ("", "auto"):
+        return None
+    try:
+        f15a = bytes.fromhex(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("F15A must be exactly 13 hex bytes or 'auto'") from exc
+    if len(f15a) != 13:
+        raise argparse.ArgumentTypeError("F15A must be exactly 13 bytes")
+    return f15a
+
+
+def resolve_f15a(explicit, info):
+    """Return the explicit F15A override, or this car's F101 long fingerprint."""
+    f15a = explicit if explicit is not None else info.get("f15a")
+    if f15a is None:
+        raise ProtocolError(
+            "F101 did not return a 13-byte F15A fingerprint; supply this car's value with --f15a"
+        )
+    if len(f15a) != 13:
+        raise ProtocolError("F15A fingerprint must be exactly 13 bytes")
+    if explicit is None:
+        say("F15A auto from F101: %s" % f15a.hex(" "))
+    else:
+        say("F15A override: %s" % f15a.hex(" "))
+    return f15a
 
 
 def inspect_unit(client, gateway=None, local_ip=None):
     """Return a structured snapshot of the connected HU. Read-only (one F190 read exception)."""
-    entries = read_svk(client)
+    entries, f15a = read_f101(client)
     names = [format_entry(e) for e in entries]
     btlds = [n for n in names if n.startswith("BTLD_")]
     swfls = [n for n in names if n.startswith("SWFL_")]
@@ -139,7 +175,7 @@ def inspect_unit(client, gateway=None, local_ip=None):
         "btld_numbers": ["%08X" % e[1] for e in entries if e[0] == 0x06],
         "evfs_version": version, "profile": profile, "supported": supported,
         "support_message": support_message, "btld_ok": btld_ok,
-        "vin": None, "ip": None, "ssh_open": False,
+        "f15a": f15a, "vin": None, "ip": None, "ssh_open": False,
     }
     try:
         info["ip"] = read_hu_ip(client)
@@ -171,6 +207,8 @@ def preflight_client(client, args, require_supported=True):
     say("VIN: %s" % (info["vin"] or "(not returned by HU or gateway discovery)"))
     say("BTLD present: %s" % (", ".join(info["btlds"]) or "none"))
     say("EVFS: SWFL_00002465_%s" % info["evfs_version"] if info["evfs_version"] else "EVFS: SWFL_00002465 not found")
+    say("F15A long fingerprint (F101): %s" % (
+        info["f15a"].hex(" ") if info.get("f15a") else "not returned"))
     if info["supported"]:
         p = info["profile"]
         say("patchable: YES (%s, %s)" % (p["version"], p["debug_manager"]))
@@ -215,6 +253,8 @@ def flash_segment(client, addr, data, label):
 
 def run_flash(client, image, args, profile, known_good=True):
     """Flash the three EVFS segments after session-02/L3 and the F15A record."""
+    if not getattr(args, "f15a", None) or len(args.f15a) != 13:
+        raise ProtocolError("F15A fingerprint is missing or not 13 bytes")
     header = image[:8]
     stream = image[8:8 + profile["stream_len"]]
     desc = image[8 + profile["stream_len"]:]
@@ -522,6 +562,7 @@ def cmd_unlock(args):
                 return 0
             if args.preflight:
                 return 0
+            args.f15a = resolve_f15a(getattr(args, "f15a", None), info)
             password = find_password(args)
             patched, profile = build_or_load_patched(args)
             if profile["version"] != info["evfs_version"]:
@@ -601,6 +642,7 @@ def cmd_restore(args):
         if info["evfs_version"] and info["evfs_version"] != profile["version"]:
             say("WARNING: HU reports EVFS %s but supplied stock SWFL is %s"
                 % (info["evfs_version"], profile["version"]))
+        args.f15a = resolve_f15a(getattr(args, "f15a", None), info)
         if not args.yes and input("Type RESTORE to reflash the stock EVFS> ").strip() != "RESTORE":
             return 2
         run_flash(c, stock, args, profile, known_good=False)
@@ -622,7 +664,8 @@ def add_ssh_args(p, need_flash=True):
     p.add_argument("--l3-key", type=pathlib.Path, required=need_flash,
                    help="your own BTLD 00001ABA L3 key file (never included)")
     p.add_argument("--work-dir", type=pathlib.Path, default=pathlib.Path("work"))
-    p.add_argument("--f15a", type=lambda s: bytes.fromhex(s), default=F15A_DEFAULT)
+    p.add_argument("--f15a", type=parse_f15a_arg, default=None,
+                   help="optional 13-byte F15A fingerprint; omit or 'auto' to read this car's value from F101")
     p.add_argument("--password-file", help="optional first line of a local file (not committed)")
     p.add_argument("--hostkey", help="optional pinned SSH SHA256 host-key fingerprint")
     p.add_argument("--plink", help="path to plink.exe")
