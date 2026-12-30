@@ -16,6 +16,11 @@ The EVFS SWFL must match the SHA-256 of the stock image in the selected PSdZData
 per-car F15A is read from F101. Any other BTLD/EVFS version is rejected **before** erasing
 or flashing. This fail-closed behaviour is intentional.
 
+Source selection does not change this gate. SSH Exploiter accepts either a full PSdZData
+root or a folder containing only `swfl_00002465.bin.<version>` files. The SWFL-only mode
+requires a local INI with L3/L4 keys because there are no security files to derive them;
+the supported BTLD/EVFS versions are otherwise the same.
+
 The local PSdZData used for the v1.0.1 build contained only those three EVFS SWFL
 descriptors and the three matching BTLD files for `00001ABA`.
 

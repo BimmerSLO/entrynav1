@@ -30,6 +30,15 @@ class PszDataError(RuntimeError):
 # --------------------------------------------------------------------------
 # PSdZData scan
 # --------------------------------------------------------------------------
+def _index_swfl_2465(directory):
+    out = {}
+    for f in directory.glob("swfl_00002465.bin.*"):
+        m = re.fullmatch(r"swfl_00002465\.bin\.(\d{3}_\d{3}_\d{3})", f.name)
+        if m and f.is_file():
+            out[m.group(1)] = f
+    return out
+
+
 def scan_psdzdata(path):
     """Scan a PSdZData root (the folder containing security/, swe/, ...)."""
     p = pathlib.Path(path).expanduser().resolve()
@@ -48,11 +57,7 @@ def scan_psdzdata(path):
     if not swfl_dir.is_dir() or not btld_dir.is_dir():
         raise PszDataError("PSdZData swe/swfl or swe/btld folder is missing")
 
-    swfl_2465 = {}
-    for f in swfl_dir.glob("swfl_00002465.bin.*"):
-        m = re.fullmatch(r"swfl_00002465\.bin\.(\d{3}_\d{3}_\d{3})", f.name)
-        if m and f.is_file():
-            swfl_2465[m.group(1)] = f
+    swfl_2465 = _index_swfl_2465(swfl_dir)
     btld_1aba = {}
     for f in btld_dir.glob("btld_00001aba.bin.*"):
         m = re.fullmatch(r"btld_00001aba\.bin\.(\d{3}_\d{3}_\d{3})", f.name, re.IGNORECASE)
@@ -64,13 +69,46 @@ def scan_psdzdata(path):
         "swfl_2465": swfl_2465, "btld_1aba": btld_1aba,
         "security_files": {f: (sec / f) for f in required},
         "patchable_versions": sorted(set(swfl_2465) & set(EVFS_VERSIONS)),
+        "mode": "psdzdata",
     }
+
+
+def scan_swfl_folder(path):
+    """Scan a folder that directly contains swfl_00002465.bin.<version> files.
+
+    This is the lightweight alternative to a full PSdZData tree: it has no
+    security/ files or BTLD files, so the INI must provide the L3+L4 keys.
+    """
+    p = pathlib.Path(path).expanduser().resolve()
+    if not p.is_dir():
+        raise PszDataError("not a folder: %s" % p)
+    swfl_2465 = _index_swfl_2465(p)
+    if not swfl_2465:
+        raise PszDataError("folder contains no swfl_00002465.bin.<version> files")
+    return {
+        "root": p, "security": None,
+        "swfl_dir": p, "btld_dir": None,
+        "swfl_2465": swfl_2465, "btld_1aba": {},
+        "security_files": {},
+        "patchable_versions": sorted(set(swfl_2465) & set(EVFS_VERSIONS)),
+        "mode": "swfl-only",
+    }
+
+
+def scan_source(path):
+    """Auto-detect a full PSdZData root or an SWFL_00002465-only folder."""
+    p = pathlib.Path(path).expanduser().resolve()
+    if (p / "security").is_dir() or (p / "swe").is_dir() or (p / "psdzdata").is_dir():
+        return scan_psdzdata(path)
+    return scan_swfl_folder(path)
 
 
 def find_swe_file(scan, kind, number, version):
     """kind: 'swfl' or 'btld'; number e.g. 0x2465; version tuple (130,26,1)."""
     ver = "%03d_%03d_%03d" % version
     d = scan["swfl_dir"] if kind.lower() == "swfl" else scan["btld_dir"]
+    if d is None:
+        return None
     f = d / ("%s_%08x.bin.%s" % (kind.lower(), number, ver))
     return f if f.is_file() else None
 

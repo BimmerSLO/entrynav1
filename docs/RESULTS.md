@@ -72,8 +72,8 @@ matched these hashes. The 130_016_001 build uses LZMA preset 7 (16 MiB dictionar
 its fixed stream slot; the 3.5.0 build uses the equivalent `mov r0,#0; mov pc,lr` stub to fit
 its 2,040-byte UBIFS slot. Neither of these two new versions has been flashed on hardware.
 
-The Tkinter GUI (`entrynav1_ssh_unlock_gui.py`) was smoke-tested with the local INI and a
-synthetic supported inventory: it loaded config/key status, populated the SVK tree,
+The predecessor Tk GUI (removed from the repository in the v1.2.0 consolidation) was
+smoke-tested with the local INI and a synthetic supported inventory: it loaded config/key status, populated the SVK tree,
 highlighted BTLD/EVFS rows, showed the patchable banner and enabled the unlock button.
 The local `entrynav1.ini` contains real values and remains untracked (`.gitignore`); only
 the placeholder `entrynav1.example.ini` is committed. A real HU connection for the GUI
@@ -144,3 +144,23 @@ added `--compat-report OUT.json` (optional `--gateway`) to `ssh_exploiter.py`. T
 connects read-only, evaluates support, writes the sanitized JSON report, and exits without a
 GUI, password prompt, or flash. Added tests for evaluation, the missing-F15A refusal, and
 the sanitized headless report using mocked HSFZ transport; the suite is now 23 tests.
+
+## Single-app consolidation (v1.2.0 work)
+
+Removed the old Tk GUI source and its screenshot from the repository. SSH Exploiter is now the
+only GUI and the default `build_exe.py` target.
+
+Added two source modes to SSH Exploiter:
+
+- full PSdZData (existing flow; can derive L3/L4 from security files + E-Sys);
+- an SWFL_00002465-only folder (no BTLD/security files; requires INI L3/L4 keys).
+
+Added optional **Choose INI…** (and `--ini` for GUI/headless modes). If the INI contains both
+L3 and L4 keys for the HU's BTLD, they are loaded as numeric mappings and derivation from
+PSdZData/E-Sys is bypassed. A non-empty `[ssh] password` is verified against the EVFS crypt
+hash during evaluation and then used for the unlock without prompting. Other optional INI
+fields (`gateway`, tester, timeouts, f15a, hostkey/tool paths) are honored. Inline key
+sections now correctly take precedence over paths as documented.
+
+Added tests for INI-key bypass, wrong-INI-password rejection, SWFL-only source, source
+autodetection, inline-key precedence, and the eval helper; the full suite passes (28 tests).

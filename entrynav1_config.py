@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""INI configuration for EntryNav1 SSH unlock.
+"""Optional local INI overrides for SSH Exploiter.
 
-The INI is local and is never committed.  L3/L4 key material can be supplied as
+The INI is local and is never committed. L3/L4 key material can be supplied as
 inline sections (for example ``[L3_00001ABA]`` with N/D/E/MODLEN) or as paths
-under ``[keys]``.  See entrynav1.example.ini.
+under ``[keys]``. Supplying both lets SSH Exploiter bypass PSdZData/E-Sys key
+derivation; the SSH password can also be supplied here. See entrynav1.example.ini.
 """
 from __future__ import annotations
 
@@ -125,7 +126,9 @@ class EntryNav1Config:
                 continue
             p = _path(base, value)
             if p is not None:
-                (self.l3_keys if level == "l3" else self.l4_keys)[btld] = p
+                table = self.l3_keys if level == "l3" else self.l4_keys
+                if btld not in table:  # inline numeric section wins
+                    table[btld] = p
 
     def key_for(self, btld, level="L3"):
         """Return an inline key dict or a path for BTLD, or raise ConfigError."""
@@ -134,6 +137,30 @@ class EntryNav1Config:
         if btld not in table:
             raise ConfigError("%s key for BTLD %s is not present in %s" % (level, btld, self.path.name))
         return table[btld]
+
+    def numeric_key_for(self, btld, level="L3"):
+        """Return the fully numeric L3_/L4_ key mapping for btld from inline/path."""
+        raw = self.key_for(btld, level)
+        level = level.upper()
+        names = ("%s_N" % level, "%s_D" % level, "%s_E" % level, "%s_MODLEN" % level)
+        if isinstance(raw, dict):
+            vals = {}
+            for name in names:
+                if name not in raw:
+                    raise ConfigError("%s: missing %s" % (self.path.name, name))
+                vals[name] = int(raw[name], 0) if isinstance(raw[name], str) else int(raw[name])
+            return vals
+        try:
+            text = pathlib.Path(raw).read_text(encoding="utf-8")
+        except OSError as exc:
+            raise ConfigError("cannot read %s key file %s: %s" % (level, raw, exc)) from exc
+        vals = {}
+        for name in names:
+            m = re.search(r"^%s\s*=\s*(0x[0-9a-fA-F]+|\d+)" % name, text, re.MULTILINE)
+            if not m:
+                raise ConfigError("%s key file %s: missing %s" % (level, raw.name, name))
+            vals[name] = int(m.group(1), 0)
+        return vals
 
     def has_l4(self, btld):
         return str(btld).upper().zfill(8) in self.l4_keys

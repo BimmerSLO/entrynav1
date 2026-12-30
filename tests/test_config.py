@@ -57,6 +57,23 @@ class ConfigTest(unittest.TestCase):
             self.assertEqual(cfg.key_for("00001ABA", "L3"),
                              pathlib.Path(td) / "keys" / "l3_00001ABA.py")
 
+    def test_inline_section_beats_key_path(self):
+        text = "\n".join([
+            "[keys]",
+            "l3_00001ABA = keys/l3_00001ABA.py",
+            "[L3_00001ABA]",
+            "N = 0x101",
+            "D = 17",
+            "E = 3",
+            "MODLEN = 0x80",
+        ])
+        with tempfile.TemporaryDirectory() as td:
+            path = pathlib.Path(td) / "entrynav1.ini"
+            path.write_text(text, encoding="utf-8")
+            cfg = read_config(path)
+            self.assertIsInstance(cfg.key_for("00001ABA", "L3"), dict)
+            self.assertEqual(cfg.numeric_key_for("00001ABA", "L3")["L3_MODLEN"], 0x80)
+
     def test_f15a_auto_and_explicit(self):
         with tempfile.TemporaryDirectory() as td:
             path = pathlib.Path(td) / "entrynav1.ini"

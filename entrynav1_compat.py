@@ -35,8 +35,13 @@ def build_compat_report(result, scan, *, generated_at=None, app_version="unrelea
         f15a_hex = bytes(f15a).hex(" ")
     else:
         f15a_hex = None
+    f15a_effective = result.get("f15a_effective")
+    f15a_effective_hex = (
+        bytes(f15a_effective).hex(" ") if isinstance(f15a_effective, (bytes, bytearray)) else None
+    )
     profile = result.get("profile")
     keys = result.get("keys")
+    keys_from_ini = str(result.get("key_source", "")).startswith("INI:")
     swfls = sorted(scan.get("swfl_2465", {})) if scan else []
     btlds = sorted(scan.get("btld_1aba", {})) if scan else []
     file_btld = result.get("btld_file")
@@ -61,6 +66,7 @@ def build_compat_report(result, scan, *, generated_at=None, app_version="unrelea
             "svk_names": list(info.get("names", [])),
         },
         "psdzdata": {
+            "source_mode": scan.get("mode", "psdzdata") if scan else None,
             "swfl_00002465_versions": swfls,
             "btld_00001aba_versions": btlds,
             "patchable_versions": sorted(scan.get("patchable_versions", [])) if scan else [],
@@ -82,9 +88,14 @@ def build_compat_report(result, scan, *, generated_at=None, app_version="unrelea
                 "patched_sha256": profile.get("patched_sha256"),
                 "stock_sha256": profile.get("stock_sha256"),
             } if profile else None,
-            "l3_key_derived": bool(keys and "L3" in keys),
-            "l4_key_derived": bool(keys and "L4" in keys),
+            "l3_key_derived": bool(keys and "L3" in keys and not keys_from_ini),
+            "l4_key_derived": bool(keys and "L4" in keys and not keys_from_ini),
             "root_hash_kind": result.get("shadow_kind"),
+            "key_source": result.get("key_source"),
+            "l3_key_available": bool(keys and "L3" in keys),
+            "l4_key_available": bool(keys and "L4" in keys),
+            "password_verified": bool(result.get("password_verified")),
+            "f15a_effective_hex": f15a_effective_hex,
         },
     }
     return report

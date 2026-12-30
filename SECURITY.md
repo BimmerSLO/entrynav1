@@ -10,16 +10,18 @@ This repository intentionally contains no:
 
 The CLI reads the L3 key from a path you supply (keep it outside the repository) and asks for
 the SSH password with `getpass` (not stored). Optional `ENTRYNAV1_SSH_PASSWORD` or
-`--password-file` are local conveniences; do not commit them. The GUI reads a local
-`entrynav1.ini`, which may contain L3/L4 numeric key values (or paths) and the SSH password.
-That INI is in `.gitignore`; only the placeholder `entrynav1.example.ini` is committed.
-`.gitignore` also excludes the common key/password/firmware names.
+`--password-file` are local conveniences; do not commit them. SSH Exploiter can optionally
+load a local `entrynav1.ini`, which may contain L3/L4 numeric key values (or paths) and the
+SSH password. That INI is in `.gitignore`; only the placeholder `entrynav1.example.ini` is
+committed. `.gitignore` also excludes the common key/password/firmware names.
 
-SSH Exploiter (`ssh_exploiter.py`) does not need an INI. It derives the L3/L4 RSA keys in
-memory for the HU's BTLD from the user-selected PSdZData security files and the E-Sys
-`resource.jar` logo passphrase. It reads the root crypt hash from the selected stock EVFS
-and checks the entered root password with `passlib` before enabling any patch/flash. It writes
-neither the derived keys nor the password to disk or logs.
+By default SSH Exploiter derives the L3/L4 RSA keys in memory for the HU's BTLD from the
+user-selected PSdZData security files and the E-Sys `resource.jar` logo passphrase. If it
+is given an INI with both keys, it uses those values instead and does not need the PSdZData
+security files or E-Sys; a SWFL-only folder plus such an INI is a supported read-only source
+combination. It reads the root crypt hash from the stock EVFS and checks the password with
+`passlib` before enabling any patch/flash. It does not write key values or the password to
+logs or into the repository.
 
 For automation, the password is passed to the local PuTTY `plink.exe`/`pscp.exe` process via
 its `-pw` option, so it is visible to a local process-list viewer while a command runs. It is
