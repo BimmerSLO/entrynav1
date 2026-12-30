@@ -7,10 +7,12 @@ identify/SVK read, session change, L3 SecurityAccess, and E-Sys flash preconditi
 from __future__ import annotations
 
 import hashlib
+import pathlib
 import re
 import socket
 import struct
 import time
+from collections.abc import Mapping
 
 HU = 0x63
 ADDR_FUNC = 0xDF
@@ -49,22 +51,19 @@ class UdsNegative(ProtocolError):
         super().__init__("NRC 0x%02X (%s)" % (code, NRC.get(code, "unknown")))
 
 
-def load_l3_key(path):
-    """Read L3_N, L3_D, L3_E, L3_MODLEN from the user's own PSdZData key file."""
-    text = pathlib_path(path).read_text(encoding="utf-8")
+def load_l3_key(source):
+    """Read L3_N, L3_D, L3_E, L3_MODLEN from a key file or an inline mapping."""
+    if isinstance(source, Mapping):
+        return {name: int(source[name], 0) if isinstance(source[name], str) else int(source[name])
+                for name in ("L3_N", "L3_D", "L3_E", "L3_MODLEN")}
+    text = pathlib.Path(source).read_text(encoding="utf-8")
     vals = {}
     for name in ("L3_N", "L3_D", "L3_E", "L3_MODLEN"):
         m = re.search(r"^%s\s*=\s*(0x[0-9a-fA-F]+|\d+)" % name, text, re.MULTILINE)
         if not m:
-            raise ProtocolError("%s: missing %s" % (path, name))
+            raise ProtocolError("%s: missing %s" % (source, name))
         vals[name] = int(m.group(1), 0)
     return vals
-
-
-def pathlib_path(value):
-    # tiny helper so callers may pass str or pathlib.Path
-    import pathlib
-    return pathlib.Path(value)
 
 
 def signature_words(sig):
@@ -287,7 +286,18 @@ def parse_hu_ip(response):
     return ".".join(str(b) for b in response[4:8])
 
 
-def identify_and_key(client, key_path, expect_btld=None, log=print):
+def read_vin(client):
+    """Read the 17-character VIN with standard UDS DID F190; return None if unsupported."""
+    try:
+        r = client.request(HU, bytes.fromhex("22 F1 90"), bytes.fromhex("62 F1 90"))
+    except (ProtocolError, TimeoutError, OSError):
+        return None
+    text = r[3:].decode("ascii", "replace")
+    m = re.search(r"[A-HJ-NPR-Z0-9]{17}", text)
+    return m.group(0) if m else None
+
+
+def identify_and_key(client, key_source, expect_btld=None, log=print):
     ids = client.request(HU, bytes.fromhex("22 F1 01"), bytes.fromhex("62 F1 01"))
     entries = parse_svk(ids)
     for e in entries:
@@ -300,10 +310,15 @@ def identify_and_key(client, key_path, expect_btld=None, log=print):
     log("  BTLD: %s" % format_entry(btlds[0]))
     if expect_btld and expect_btld.upper().lstrip("0X") != btld_hex:
         raise ProtocolError("BTLD does not match --expect-btld")
-    if not pathlib_path(key_path).exists():
-        raise ProtocolError("L3 key file not found: %s" % key_path)
-    key = load_l3_key(key_path)
-    log("  L3 key: %s (%d-bit)" % (pathlib_path(key_path).name, key["L3_N"].bit_length()))
+    if isinstance(key_source, Mapping):
+        key = load_l3_key(key_source)
+        log("  L3 key: inline INI values (%d-bit)" % key["L3_N"].bit_length())
+    else:
+        key_path = pathlib.Path(key_source)
+        if not key_path.exists():
+            raise ProtocolError("L3 key file not found: %s" % key_path)
+        key = load_l3_key(key_path)
+        log("  L3 key: %s (%d-bit)" % (key_path.name, key["L3_N"].bit_length()))
     return btld_hex, key
 
 

@@ -1,0 +1,70 @@
+import pathlib
+import sys
+import tempfile
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from entrynav1_config import ConfigError, read_config  # noqa: E402
+
+
+class ConfigTest(unittest.TestCase):
+    def test_inline_keys_and_connection(self):
+        text = "\n".join([
+            "[connection]",
+            "gateway = 169.254.96.86",
+            "tester_address = F5",
+            "stock_swfl = firmware/stock.bin",
+            "work_dir = work",
+            "[ssh]",
+            "username = root",
+            "password = secret",
+            "[L3_00001ABA]",
+            "N = 0x101",
+            "D = 17",
+            "E = 65537",
+            "MODLEN = 128",
+            "[L4_00001ABA]",
+            "N = 0x203",
+            "D = 19",
+            "MODLEN = 256",
+        ])
+        with tempfile.TemporaryDirectory() as td:
+            path = pathlib.Path(td) / "entrynav1.ini"
+            path.write_text(text, encoding="utf-8")
+            cfg = read_config(path)
+            self.assertIsNotNone(cfg)
+            self.assertEqual(cfg.tester_address, 0xF5)
+            self.assertEqual(cfg.stock_swfl, pathlib.Path(td) / "firmware" / "stock.bin")
+            self.assertEqual(cfg.work_dir, pathlib.Path(td) / "work")
+            self.assertEqual(cfg.password, "secret")
+            self.assertEqual(cfg.key_for("00001ABA", "L3")["L3_N"], 0x101)
+            self.assertEqual(cfg.key_for("00001ABA", "L3")["L3_MODLEN"], 128)
+            self.assertTrue(cfg.has_l4("00001ABA"))
+            self.assertEqual(cfg.key_for("00001ABA", "L4")["L4_N"], 0x203)
+
+    def test_key_path_option(self):
+        text = "\n".join([
+            "[keys]",
+            "l3_00001ABA = keys/l3_00001ABA.py",
+            "l4_00001ABA = keys/l4_00001ABA.py",
+        ])
+        with tempfile.TemporaryDirectory() as td:
+            path = pathlib.Path(td) / "entrynav1.ini"
+            path.write_text(text, encoding="utf-8")
+            cfg = read_config(path)
+            self.assertEqual(cfg.key_for("00001ABA", "L3"),
+                             pathlib.Path(td) / "keys" / "l3_00001ABA.py")
+
+    def test_missing_key_raises(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = pathlib.Path(td) / "entrynav1.ini"
+            path.write_text("[ssh]\npassword = x\n", encoding="utf-8")
+            cfg = read_config(path)
+            with self.assertRaises(ConfigError):
+                cfg.key_for("00001ABA", "L3")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -12,6 +12,8 @@ l3_*.py
 *.pcapng
 
 # credentials / host keys
+entrynav1.ini
+*.local.ini
 *password*
 *.key
 *.pem

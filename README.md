@@ -1,194 +1,189 @@
 # EntryNav1 SSH unlock
 
-Automated SSH-enable procedure for the first-generation BMW/MINI **EntryNav1**
-(`HU_ENTRYNAV`, ARMv7 Linux). It was developed and verified on a bench unit with
-software 130.026.001.
+SSH-enable tooling for the first-generation BMW/MINI **EntryNav1** (`HU_ENTRYNAV`,
+ARMv7 Linux, software 130.026.001). The repository contains:
 
-> **Status:** the underlying full procedure was executed successfully on our bench unit on
-> 2026-12-29. This repository packages that procedure into one CLI. The CLI's EVFS **builder**
-> has been tested on the stock image; the complete new CLI has not yet been re-run on a unit
-> from start to finish, because the unit was offline when the package was prepared.
->
-> **This is not a supported BMW procedure.** It erases and rewrites the EVFS. Use it only on
-> your own bench hardware, with a known-good recovery path. No warranty.
+- a **Tkinter desktop application** (read gateway/HU, VIN, full SVK inventory, patchability check, full unlock);
+- the original command-line tools;
+- an offline EVFS **builder for all three PSdZData `swfl_00002465` versions**.
 
-## What it does
+No BMW firmware, L3/L4 keys, passwords, VINs or other private data are in this repository.
+The GUI reads those from a local `entrynav1.ini` which is in `.gitignore`.
 
-There are two parts:
+> **Status and risk.** The 130_026_001 profile and the full procedure were executed manually on
+> our bench unit on 2026-12-29. The 010_006_019 and 130_016_001 patches are built offline and
+> hash-verified but have **not been flashed on a unit**. The new CLI/GUI wrapper has not yet
+> been run end-to-end on a live HU (it was offline when this release was prepared). This is
+> not a supported BMW procedure. Use only on your own bench hardware, with a tested E‑Sys /
+> stock-SWFL recovery path and stable power.
 
-1. **Temporary root window.** Flash an EVFS image in which
-   `/bin/debug_mode_manager-3.9.0` forces `check_debug_mode()` to return debug (0). The unit
-   then starts `sshd` after a reset. This modified file violates the FIS integrity record.
-2. **Persistent, FIS-clean state.** In that temporary root shell, write the two-byte debug
-   switch `/var/opt/firewall/switch = 04 86`, restore the **original**
-   `/bin/debug_mode_manager-3.9.0` bytes, and reboot. The unmodified binary reads the switch
-   at boot, selects debug mode, and starts `sshd`. No FIS record is changed.
+## Supported EVFS versions
 
-The long-lived state is therefore:
+All three `swfl_00002465` versions present in our PSdZData tree are handled. The builder selects
+the profile from the SHA-256 of the stock SWFL you supply.
 
-| Item | Value |
-|---|---|
-| EVFS binary | original, 29,052 bytes, SHA-256 `85d94a165fa624a454a3de3e322c904ba3724e4cfba3a977825c4035ba609fc4` |
-| `/var/opt/firewall/switch` | two raw bytes `04 86` (big-endian 0x0486), mode 0644 |
-| `/var` | separate ext4 partition (`/dev/mmcblk0p1`), survives reboot and coding |
-| SSH | root on TCP 22 (OpenSSH 5.2 on the tested unit) |
+| EVFS version | debug manager | stock SHA-256 | patched SWFL SHA-256 | status |
+|---|---|---|---|---|
+| `010_006_019` | `debug_mode_manager-3.5.0` | `85163e65…222227` | `f18c8bb9…de18b6` | offline-built, not flashed |
+| `130_016_001` | `debug_mode_manager-3.9.0` | `7c822251…8f92023` | `bcdc06fb…0f6dd870` | offline-built, not flashed |
+| `130_026_001` | `debug_mode_manager-3.9.0` | `6ed24c48…ae233eb7` | `a44b39fb…0d82e7d5` | bench-verified path |
 
-The original `debug_manager` checks a 16-bit big-endian switch value and accepts debug when
-`value % 0x269 == 0x21D`. `0x0486 = 0x21D + 0x269` is a valid debug value.
+Full hashes are in [docs/PATCH_REPORT.md](docs/PATCH_REPORT.md).
+The EVFS number is `SWFL_00002465`; BTLD must be `00001ABA` (the tested unit is 130.026.001).
 
-## Tested unit
+Two version-specific details:
 
-Only this exact EVFS/BTLD generation is supported by this builder:
+- **3.5.0** needs the equivalent return stub `mov r0,#0; mov pc,lr` rather than
+  `mov r0,#0; bx lr`, because its LZO block + 2040-byte aligned slot has zero spare bytes.
+- **130_016_001** needs LZMA preset 7 (16 MiB dictionary) to fit the fixed 30,241,120-byte
+  stream slot; default 8 MiB dictionary is slightly too large. It is a valid standard LZMA
+  stream and round-trips, but that version has not been booted on hardware yet.
 
-- BTLD **00001ABA 130.026.001**
-- EVFS **SWFL_00002465_130_026_001**
-- `/bin/debug_mode_manager-3.9.0`
-- HWEL 00001703 004.002.001; platform TEGRA_R19064A, kernel 3.1.10-WR3.0.2ax_standard, ARMv7
-  hard-float glibc 2.15
-- Other 130.026.001 SWFLs untouched.
+## Quick start — GUI
 
-Do not use the patched SWFL on another EVFS version/build. The switch approach may work on
-other builds only if their `debug_mode_manager` uses the same path and formula; that was not
-tested here.
-
-## Requirements
-
-- Python 3.10 or newer (tested with CPython 3.12 on Windows).
-- `python-lzo` for the EVFS builder: `pip install -r requirements.txt`.
-- Windows with **PuTTY** `plink.exe` and `pscp.exe` in `PATH` or in
-  `C:\Program Files\PuTTY\`.
-- OpenSSH client commands `ssh-keyscan` and `ssh-keygen` (used to pin the HU host key), or
-  pass `--hostkey SHA256:...`.
-- An ENET connection to the vehicle gateway (the script auto-discovers UDP 6811, or use
-  `--gateway <ip>`), or a known HU HSFZ endpoint.
-- Your own **L3 key file** for BTLD 00001ABA. It contains four Python assignments:
-  `L3_N`, `L3_D`, `L3_E`, `L3_MODLEN`. The key is read from disk, never logged or copied.
-- The **stock SWFL** `swfl_00002465.bin.130_026_001` from your own PSdZData. Its SHA-256 must
-  equal `6ed24c4891b730de4e983c248d303c4372e6995e2afb43524f2f000cae233eb7`.
-- The HU root SSH password. The script prompts for it with hidden input. It may instead be
-  supplied by `ENTRYNAV1_SSH_PASSWORD` or a local `--password-file`, neither of which is
-  stored in the repository.
-
-No BMW firmware, L3 key, password, private key or VIN is included in this repository.
-
-## Quick start (read-only first)
+Requirements: Python 3.10+, `python-lzo`, Windows with PuTTY `plink.exe`/`pscp.exe`, and
+OpenSSH `ssh-keyscan`/`ssh-keygen` (or a pinned `hostkey_sha256` in the INI).
 
 ```powershell
+cd entrynav1-ssh-unlock
 python -m venv .venv
 .venv\Scripts\python -m pip install -r requirements.txt
 
-# 1. Build the patch offline from your own stock SWFL (optional; unlock does this too).
-.venv\Scripts\python entrynav1_ssh_unlock.py build `
+copy entrynav1.example.ini entrynav1.ini
+notepad entrynav1.ini      # fill in your own stock SWFL, L3/L4 keys, SSH password
+.venv\Scripts\python entrynav1_ssh_unlock_gui.py
+```
+
+The GUI:
+
+1. reads `entrynav1.ini` (or use **Choose INI…**);
+2. **Read HU** connects to the gateway/HU and reads VIN, IP, SVK (every BTLD/SWFL entry);
+3. displays whether the HU's `SWFL_00002465` version is in the patch table and whether the
+   configured stock SWFL matches it;
+4. enables **Full SSH unlock…** only when everything matches and TCP 22 is closed;
+5. runs the procedure in a background thread and streams the full log. Do not disconnect
+   power/ENET during the ~21-minute transfer.
+
+![GUI preview](docs/images/gui_preview.png)
+
+### What the GUI checks before enabling unlock
+
+- gateway and HU respond; VIN shown (UDS DID F190, gateway discovery fallback)
+- BTLD is `00001ABA`; EVFS is `SWFL_00002465` with a supported version
+- the configured stock SWFL SHA-256 selects the same version as the HU
+- an L3 key for the HU's BTLD is configured; L4 is loaded and displayed if present (not used
+  by the unlock sequence)
+- SSH password is configured and TCP 22 is not already open
+
+## INI configuration
+
+Copy [`entrynav1.example.ini`](entrynav1.example.ini) to `entrynav1.ini` (ignored by Git).
+The real file may contain secrets; never commit it.
+
+The INI can hold **key paths**:
+
+```ini
+[keys]
+l3_00001ABA = keys/l3_00001ABA.py
+l4_00001ABA = keys/l4_00001ABA.py
+```
+
+or **inline numeric key values** (same names `N`, `D`, `E`, `MODLEN`), which override paths:
+
+```ini
+[L3_00001ABA]
+N = 0x...
+D = 0x...
+E = 65537
+MODLEN = 256
+
+[L4_00001ABA]
+N = 0x...
+D = 0x...
+E = 65537
+MODLEN = 256
+```
+
+Other INI fields: `gateway`, `tester_address`, `stock_swfl`, optional `f15a`, `work_dir`,
+`timeout`, timeouts, `[ssh] username/password/hostkey_sha256/plink/pscp`.
+Relative paths resolve from the INI file's folder.
+
+## CLI
+
+```powershell
+# offline: build the correct patched SWFL for whichever stock version you give it
+python entrynav1_ssh_unlock.py build `
     C:\Data\psdzdata\swe\swfl\swfl_00002465.bin.130_026_001 `
     .\swfl_00002465_patched.bin
 
-# 2. Read-only check through the ENET gateway (no password needed).
-.venv\Scripts\python entrynav1_ssh_unlock.py preflight --gateway 169.254.96.86
+# read-only preflight (shows VIN, SVK, EVFS version, patchability, SSH state)
+python entrynav1_ssh_unlock.py preflight --gateway 169.254.96.86
 
-# 3. Full unlock. It asks for the SSH password first, then for UNLOCK.
-.venv\Scripts\python entrynav1_ssh_unlock.py unlock `
+# full unlock; it builds automatically from the supplied stock SWFL
+python entrynav1_ssh_unlock.py unlock `
     --gateway 169.254.96.86 `
     --stock-swfl C:\Data\psdzdata\swe\swfl\swfl_00002465.bin.130_026_001 `
     --l3-key .\private\l3_00001ABA.py
+
+# emergency recovery: reflash the stock EVFS over UDS
+python entrynav1_ssh_unlock.py restore ... --stock-swfl ... --l3-key ...
 ```
 
-`--yes` skips the interactive UNLOCK confirmation (not the password prompt).
+`unlock` prompts for the SSH password before flashing if it is not in
+`ENTRYNAV1_SSH_PASSWORD`/`--password-file`. It stops if TCP 22 is already open. Other
+subcommands: `root-window` to resume at an existing SSH window.
 
-Typical run time is ~21 minutes for the UDS transfer, then about one to two minutes for the
-temporary boot/root window, then another reboot. **Keep power, ENET and USB/bench cabling
-connected throughout.**
+## Offline tests
 
-## Subcommands
+```powershell
+$env:ENTRYNAV1_STOCK_SWFL_DIR = 'C:\Data\psdzdata\swe\swfl'
+python -m unittest discover -s tests -v
+```
 
-| Command | Purpose |
-|---|---|
-| `build STOCK [OUTPUT]` | Offline: rebuild the patched EVFS SWFL from your stock file and verify its hash. |
-| `preflight` | Read-only: show SVK inventory, HU IP and TCP 22 state. |
-| `unlock` | Full procedure: build → preflight → UDS flash → catch root window → write switch + restore original manager → reboot → verify. |
-| `root-window` | Resume at an already-open SSH window after a previous `unlock` was interrupted. Requires `--gateway --ssh-ip ...` and the same `--stock-swfl/--l3-key` argument set (the latter are accepted for CLI compatibility). |
-| `restore` | Emergency recovery: erase/reflash the stock EVFS over UDS; no SSH password needed. Confirm with `RESTORE` or pass `--yes`. |
+The builder tests read the three stock SWFL files from that directory and verify their expected
+patched hashes. Without the environment variable those tests are skipped; INI and inventory
+parser tests still run.
 
-Useful options: `--tester-address F4` (default; use another e.g. `F5` if the gateway says
-"incorrect tester address"), `--hostkey SHA256:...` to skip auto key lookup,
-`--password-file`, `--window-timeout`, `--reboot-timeout`.
+## How the unlock works
 
-## What the unlock does, stage by stage
+1. Build a patched EVFS from your own stock SWFL: put `mov r0,#0` at the start of
+   `DebugModeManager::check_debug_mode()` in the EVFS `/bin/debug_mode_manager-*`, so the
+   temporary boot selects the Linux-debug branch and starts `sshd`.
+2. Flash the patched EVFS over UDS (session 02 + L3 SecurityAccess + F15A + erase +
+   three RequestDownload segments + CheckMemory + reset). CheckMemory returns `01` for the
+   patched image by design (stock SWE descriptor).
+3. Catch the brief root SSH window. Download the patched debug manager, reverse its 8 bytes,
+   verify its original SHA-256, upload it and restore `/bin/debug_mode_manager-*` in place.
+4. Write `/var/opt/firewall/switch` = two bytes `04 86` (valid debug value; mode 0644) into
+   the separate `/var` ext4 partition.
+5. Reboot. Stock EVFS + stock debug manager read the switch, choose debug mode, start
+   `sshd`, and FIS stays valid. The original file on the tested unit was 29,052 bytes.
 
-1. **Inventory check** (`22 F1 01`): requires BTLD 00001ABA and EVFS
-   SWFL_00002465_130_026_001. If TCP 22 is already open at the HU IP, it stops: nothing to do.
-2. **Build patched EVFS** from the supplied stock SWFL (no firmware is downloaded).
-3. **Flash**: extended session → 10 02 Programming (with E-Sys-style flash-precondition
-   fallback if 10 02 is refused with 0x22) → L3 SecurityAccess → F15A fingerprint →
-   erase → three UDS downloads → CheckMemory (`71 01 02 02 01` is expected for the patched
-   image) → reset 11 01.
-4. **Wait for temporary SSH**: poll HU IP via gateway (`22 17 2A`) and TCP 22 for up to
-   5 minutes.
-5. **Root-window actions over SSH** (immediately, before the FIS timer trips):
-   - download the running `/bin/debug_mode_manager-3.9.0`;
-   - verify it is the temporary patched build;
-   - reverse exactly 8 bytes (`0x2C20`) in the local copy and verify the stock SHA-256;
-   - upload `/tmp/dm.orig`;
-   - write `/var/opt/firewall/switch` = `04 86`, `chmod 644`;
-   - `cat /tmp/dm.orig > /bin/debug_mode_manager-3.9.0`, `sync`;
-   - verify the manager's MD5 is the original value and switch hexdump contains `04 86`;
-   - reboot.
-6. **Verify** after reboot: wait for a new HU IP and open TCP 22, log in, read
-   `/proc/uptime`, the manager MD5, switch bytes, `debug_mode_manager status` and FIS state.
-
-## The EVFS patch in one paragraph
-
-`SWFL_00002465_130_026_001` is 30,223,722 bytes: 8 ASCII bytes `48758784`, a 30,223,318-byte
-LZMA-alone UBI stream, and a 396-byte SWE descriptor. The builder decompresses the stream,
-finds the UBIFS data node for `/bin/debug_mode_manager-3.9.0` at flat-UBI offset 47,591,944,
-decompresses its 4,096-byte LZO block, replaces eight bytes at block offset 3,104
-(`f04f2de995de4de2` → `0000a0e31eff2fe1`, i.e. ARM `mov r0,#0; bx lr` to force debug), fixes
-the data-node length/CRC, recompresses the UBI with LZMA to the same fixed stream slot and
-keeps the stock 396-byte descriptor untouched.
-
-The exact stock and patched outputs:
-
-- stock SHA-256: `6ed24c4891b730de4e983c248d303c4372e6995e2afb43524f2f000cae233eb7`
-- patched SHA-256: `a44b39fb064cad42d995dd956989d62603fbc15b07bd5fc7f0c1e8aa0d82e7d5`
-- original manager SHA-256: `85d94a165fa624a454a3de3e322c904ba3724e4cfba3a977825c4035ba609fc4`
-- patched manager SHA-256: `0ed3d47b0b122ec6f271d3d07132130d5f6bb914bc630bcd943b6fc14b33a8c0`
-
-See [docs/TECHNICAL.md](docs/TECHNICAL.md) for the protocol details and
-[docs/RESULTS.md](docs/RESULTS.md) for the verified results and hashes.
-
-## Safety and recovery
-
-- This procedure erases and reflashes the EVFS. The patched image intentionally has a
-  CheckMemory mismatch (`01`) because its SWE descriptor is left stock. The unit still boots
-  it, but it is a temporary state.
-- **If anything goes wrong after the flash, do not keep blindly retrying the patch.** Reflash
-  the stock SWFL with:
-  `entrynav1_ssh_unlock.py restore --stock-swfl ... --l3-key ...` (or use a full E-Sys HU
-  update with HTTP transfer disabled). This restores the stock EVFS and removes the
-  temporary patch.
-- Never leave the modified `debug_mode_manager` in place: FIS watches that file and earlier
-  testing produced a reboot loop. The working procedure deliberately restores the original
-  binary before rebooting.
-- Do not flash while driving. Use a stable bench supply. Back up coding/CAFD if your unit has
-  them; a full E-Sys update/coding restored CAFD after our experiments.
-- Do not commit your `l3_*.py`, password file, firewall switch reference, stock/patch
-  firmware or SSH host keys. The supplied `.gitignore` excludes the common locations.
-- E-Sys was **not** needed for version alignment in our case; the unit already had the exact
-  130.026.001 inventory. Our research used an E-Sys PDU capture to recover the flash
-  sequence, but this tool replays the UDS sequence itself.
+The exact stock-switch test: `0x0486 % 0x269 == 0x21D` -> debug branch.
 
 ## Files
 
 | File | What it is |
 |---|---|
-| `entrynav1_ssh_unlock.py` | Main CLI and end-to-end procedure. |
-| `entrynav1_evfs_patch.py` | Offline EVFS patch builder; no firmware embedded. |
-| `entrynav1_uds.py` | HSFZ transport, SVK parser, L3 SecurityAccess, flash-prep helpers. |
-| `docs/TECHNICAL.md` | UDS sequence, UBIFS offsets, switch logic, evidence. |
-| `docs/RESULTS.md` | Exact hashes and observed final state. |
-| `requirements.txt` | Python dependency (`python-lzo`). |
+| `entrynav1_ssh_unlock_gui.py` | Tkinter application. |
+| `entrynav1_ssh_unlock.py` | CLI + shared unlock/inspect core. |
+| `entrynav1_evfs_patch.py` | EVFS profile table and offline patched-SWFL builder (3 versions). |
+| `entrynav1_uds.py` | HSFZ/UDS transport, SVK, VIN (F190), L3 auth, flash-prep. |
+| `entrynav1_config.py` | INI reader for connection, SSH and inline/path L3/L4 keys. |
+| `entrynav1.example.ini` | Template only; copy to `entrynav1.ini`. |
+| `docs/TECHNICAL.md`, `docs/PATCH_REPORT.md`, `docs/RESULTS.md` | Protocol details and verified results. |
 
-## Licence and disclaimer
+## Safety / secrets
 
-MIT. This is an independent research project, not affiliated with BMW, Magneti Marelli or
-Apple. It modifies your head unit's software. Use it only on hardware you own or are
-authorised to modify.
+- `.gitignore` excludes `entrynav1.ini`, key/password files, firmware, work output and host keys.
+- Never commit `l3_*.py`, `l4_*.py`, `entrynav1.ini`, stock/patch firmware or VIN-bearing logs.
+- E-Sys was not needed for version alignment in our case; it was only used earlier to capture
+  the UDS flash sequence. The tool replays that sequence itself.
+- If anything fails after the flash, do not keep retrying the patch. Reflash the matching stock
+  EVFS with `restore` (or a full E-Sys HU update with HTTP transfer disabled).
+- Do not flash while driving. Use a bench supply. Do not leave the temporary binary patch in
+  place; FIS watches it and earlier testing produced a reboot loop.
+
+## Licence
+
+MIT. Independent research project; not affiliated with BMW, Magneti Marelli or Apple.

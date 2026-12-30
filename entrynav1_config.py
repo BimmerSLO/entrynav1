@@ -1,0 +1,152 @@
+#!/usr/bin/env python3
+"""INI configuration for EntryNav1 SSH unlock.
+
+The INI is local and is never committed.  L3/L4 key material can be supplied as
+inline sections (for example ``[L3_00001ABA]`` with N/D/E/MODLEN) or as paths
+under ``[keys]``.  See entrynav1.example.ini.
+"""
+from __future__ import annotations
+
+import configparser
+import pathlib
+import re
+
+
+class ConfigError(ValueError):
+    pass
+
+
+def _int(value, base=0):
+    return int(str(value).strip(), base)
+
+
+def _bool(value, default=False):
+    if value is None or str(value).strip() == "":
+        return default
+    return str(value).strip().lower() in ("1", "yes", "true", "on")
+
+
+def _path(base: pathlib.Path, value):
+    if value is None or str(value).strip() == "":
+        return None
+    p = pathlib.Path(str(value).strip().strip('"'))
+    if not p.is_absolute():
+        p = base / p
+    return p
+
+
+def _hex_bytes(value):
+    if value is None or str(value).strip() == "":
+        return None
+    return bytes.fromhex(re.sub(r"[\s:_-]", "", str(value)))
+
+
+class EntryNav1Config:
+    """Parsed INI values plus key lookups by 8-hex-digit BTLD number."""
+
+    def __init__(self, path):
+        self.path = pathlib.Path(path).resolve()
+        cfg = configparser.ConfigParser(interpolation=None)
+        cfg.optionxform = str
+        try:
+            with self.path.open("r", encoding="utf-8-sig") as f:
+                cfg.read_file(f)
+        except OSError as exc:
+            raise ConfigError("cannot read %s: %s" % (self.path, exc)) from exc
+        except configparser.Error as exc:
+            raise ConfigError("INI syntax error: %s" % exc) from exc
+
+        base = self.path.parent
+        self.gateway = (cfg.get("connection", "gateway", fallback="").strip() or None)
+        self.tester_address = _int(cfg.get("connection", "tester_address", fallback="F4"), 16)
+        self.stock_swfl = _path(base, cfg.get("connection", "stock_swfl", fallback=""))
+        self.f15a = _hex_bytes(cfg.get("connection", "f15a", fallback="")) or bytes.fromhex(
+            "26 12 29 8F 04 D2 01 00 00 10 00 00 00")
+        self.work_dir = _path(base, cfg.get("connection", "work_dir", fallback="work"))
+        self.timeout = float(cfg.get("connection", "timeout", fallback="10"))
+        self.pending_timeout = float(cfg.get("connection", "pending_timeout", fallback="60"))
+        self.window_timeout = float(cfg.get("connection", "window_timeout", fallback="300"))
+        self.reboot_timeout = float(cfg.get("connection", "reboot_timeout", fallback="300"))
+        self.post_reboot_delay = float(cfg.get("connection", "post_reboot_delay", fallback="15"))
+
+        self.username = cfg.get("ssh", "username", fallback="root").strip() or "root"
+        self.password = cfg.get("ssh", "password", fallback="")
+        self.hostkey = cfg.get("ssh", "hostkey_sha256", fallback="").strip() or None
+        self.plink = cfg.get("ssh", "plink", fallback="").strip() or None
+        self.pscp = cfg.get("ssh", "pscp", fallback="").strip() or None
+
+        self.l3_keys = {}
+        self.l4_keys = {}
+        self._load_key_sections(cfg, base, "L3", self.l3_keys)
+        self._load_key_sections(cfg, base, "L4", self.l4_keys)
+        self._load_key_paths(cfg, base)
+
+    @staticmethod
+    def _load_key_sections(cfg, base, level, out):
+        prefix = level.lower()
+        for sec in cfg.sections():
+            if not sec.lower().startswith(prefix + "_"):
+                continue
+            btld = sec.split("_", 1)[1].upper().zfill(8)
+            if not re.fullmatch(r"[0-9A-F]{8}", btld):
+                raise ConfigError("bad key section name %s" % sec)
+            vals = {k.upper(): v for k, v in cfg.items(sec)}
+            try:
+                out[btld] = {
+                    prefix.upper() + "_N": _int(vals["N"]),
+                    prefix.upper() + "_D": _int(vals["D"]),
+                    prefix.upper() + "_E": _int(vals.get("E", "65537")),
+                    prefix.upper() + "_MODLEN": _int(vals.get("MODLEN", "256")),
+                }
+            except KeyError as exc:
+                raise ConfigError("[%s]: missing %s" % (sec, exc)) from exc
+
+    def _load_key_paths(self, cfg, base):
+        if not cfg.has_section("keys"):
+            return
+        for raw, value in cfg.items("keys"):
+            name = raw.lower()
+            m = re.fullmatch(r"(l3|l4)_([0-9a-fA-F]{1,8})", name)
+            if m:
+                level, btld = m.group(1), m.group(2).upper().zfill(8)
+            elif name in ("l3", "l3_file"):
+                level, btld = "l3", "00001ABA"
+            elif name in ("l4", "l4_file"):
+                level, btld = "l4", "00001ABA"
+            else:
+                continue
+            p = _path(base, value)
+            if p is not None:
+                (self.l3_keys if level == "l3" else self.l4_keys)[btld] = p
+
+    def key_for(self, btld, level="L3"):
+        """Return an inline key dict or a path for BTLD, or raise ConfigError."""
+        btld = str(btld).upper().zfill(8)
+        table = self.l3_keys if level.upper() == "L3" else self.l4_keys
+        if btld not in table:
+            raise ConfigError("%s key for BTLD %s is not present in %s" % (level, btld, self.path.name))
+        return table[btld]
+
+    def has_l4(self, btld):
+        return str(btld).upper().zfill(8) in self.l4_keys
+
+
+def read_config(path):
+    return EntryNav1Config(path)
+
+
+if __name__ == "__main__":
+    import sys
+    try:
+        c = read_config(sys.argv[1] if len(sys.argv) > 1 else "entrynav1.ini")
+        print("config:", c.path)
+        print("gateway:", c.gateway or "(auto-discover)")
+        print("tester_address: %02X" % c.tester_address)
+        print("stock_swfl:", c.stock_swfl)
+        print("L3 BTLDs:", sorted(c.l3_keys))
+        print("L4 BTLDs:", sorted(c.l4_keys))
+        print("SSH password:", "set" if c.password else "MISSING")
+        print("SSH hostkey:", c.hostkey or "(auto)")
+    except (ConfigError, ValueError) as exc:
+        print("config error:", exc, file=sys.stderr)
+        raise SystemExit(2)

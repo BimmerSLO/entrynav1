@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """EntryNav1 (HU_ENTRYNAV, 130.026.001) automated SSH unlock.
 
-Tested flow (2026-12-29, BTLD 00001ABA, EVFS SWFL_00002465_130_026_001):
+Supported EVFS: SWFL_00002465 versions 010_006_019, 130_016_001 and 130_026_001.
+Bench-verified flow (2026-12-29, BTLD 00001ABA, EVFS SWFL_00002465_130_026_001):
 
   1. Build a patched EVFS SWFL from your own stock SWFL (no firmware is shipped).
   2. Flash the patched EVFS over UDS (session 02 + L3 + F15A + RequestDownload).
@@ -33,17 +34,11 @@ import types
 
 from entrynav1_evfs_patch import (
     DEBUG_MANAGER_OFFSET,
-    DEBUG_MANAGER_PATH,
-    DEBUG_MANAGER_SIZE,
-    ORIGINAL_DEBUG_MANAGER_MD5,
-    ORIGINAL_DEBUG_MANAGER_SHA256,
+    EVFS_VERSIONS,
     ORIGINAL_DEBUG_STUB,
-    PATCHED_DEBUG_MANAGER_MD5,
-    PATCHED_DEBUG_STUB,
-    PATCHED_SHA256,
-    STOCK_SHA256,
     EvfsPatchError,
     build_patched_swfl,
+    profile_for_stock,
 )
 from entrynav1_uds import (
     HU,
@@ -53,10 +48,11 @@ from entrynav1_uds import (
     enter_and_authenticate,
     format_entry,
     parse_svk,
+    read_vin,
 )
 
 BTLD_EXPECTED = "00001ABA"
-EVFS_EXPECTED = "SWFL_00002465_130_026_001"
+EVFS_PART_NUMBER = 0x2465
 F15A_DEFAULT = bytes.fromhex("26 12 29 8F 04 D2 01 00 00 10 00 00 00")
 SWITCH_PATH = "/var/opt/firewall/switch"
 SWITCH_BYTES = b"\x04\x86"
@@ -118,28 +114,74 @@ def read_svk(client):
     return parse_svk(client.request(HU, bytes.fromhex("22 F1 01"), bytes.fromhex("62 F1 01")))
 
 
-def assert_supported_inventory(entries):
-    names = [format_entry(e) for e in entries]
-    if BTLD_EXPECTED not in [n.split("_")[1] for n in names if n.startswith("BTLD_")]:
-        raise ProtocolError("this tool requires BTLD_%s" % BTLD_EXPECTED)
-    if EVFS_EXPECTED not in names:
-        raise ProtocolError("this tool requires %s; unit reports: %s" %
-                            (EVFS_EXPECTED, ", ".join(n for n in names if n.startswith("SWFL_"))))
-    say("inventory check: BTLD %s and %s present (%d SVK entries)" %
-        (BTLD_EXPECTED, EVFS_EXPECTED, len(entries)))
-
-
-def preflight_client(client, args):
-    say("reading SVK")
+def inspect_unit(client, gateway=None, local_ip=None):
+    """Return a structured snapshot of the connected HU. Read-only (one F190 read exception)."""
     entries = read_svk(client)
-    for e in entries:
-        say("  %s" % format_entry(e))
-    assert_supported_inventory(entries)
-    ip = read_hu_ip(client)
-    say("HU IP: %s" % ip)
-    if ip and ip != "0.0.0.0":
-        say("SSH port 22: %s" % ("OPEN (already unlocked)" if ssh_port(ip) else "closed"))
-    return entries, ip
+    names = [format_entry(e) for e in entries]
+    btlds = [n for n in names if n.startswith("BTLD_")]
+    swfls = [n for n in names if n.startswith("SWFL_")]
+    evfs = [e for e in entries if e[0] == 0x08 and e[1] == EVFS_PART_NUMBER]
+    version = ("%03d_%03d_%03d" % evfs[0][2]) if len(evfs) == 1 else None
+    profile = EVFS_VERSIONS.get(version) if version else None
+    btld_ok = BTLD_EXPECTED in [n.split("_")[1] for n in btlds]
+    support_message = None
+    if len(evfs) == 0:
+        support_message = "SWFL_00002465 is not present in the SVK"
+    elif len(evfs) > 1:
+        support_message = "multiple SWFL_00002465 entries in the SVK"
+    elif profile is None:
+        support_message = "SWFL_00002465_%s is not in the supported patch table" % version
+    elif not btld_ok:
+        support_message = "BTLD must be 00001ABA (unit reports %s)" % (", ".join(btlds) or "none")
+    supported = bool(profile and btld_ok)
+    info = {
+        "entries": entries, "names": names, "btlds": btlds, "swfls": swfls,
+        "btld_numbers": ["%08X" % e[1] for e in entries if e[0] == 0x06],
+        "evfs_version": version, "profile": profile, "supported": supported,
+        "support_message": support_message, "btld_ok": btld_ok,
+        "vin": None, "ip": None, "ssh_open": False,
+    }
+    try:
+        info["ip"] = read_hu_ip(client)
+    except Exception:
+        pass
+    if info["ip"] and info["ip"] != "0.0.0.0":
+        info["ssh_open"] = ssh_port(info["ip"])
+    try:
+        info["vin"] = read_vin(client)
+    except Exception:
+        pass
+    if not info["vin"] and gateway:
+        try:
+            for ip, vin in discover_gateways(local_ip):
+                if ip == gateway and vin:
+                    info["vin"] = vin
+                    break
+        except Exception:
+            pass
+    return info
+
+
+def preflight_client(client, args, require_supported=True):
+    say("reading SVK")
+    info = inspect_unit(client, gateway=getattr(args, "gateway", None),
+                        local_ip=getattr(args, "local_ip", None))
+    for name in info["names"]:
+        say("  %s" % name)
+    say("VIN: %s" % (info["vin"] or "(not returned by HU or gateway discovery)"))
+    say("BTLD present: %s" % (", ".join(info["btlds"]) or "none"))
+    say("EVFS: SWFL_00002465_%s" % info["evfs_version"] if info["evfs_version"] else "EVFS: SWFL_00002465 not found")
+    if info["supported"]:
+        p = info["profile"]
+        say("patchable: YES (%s, %s)" % (p["version"], p["debug_manager"]))
+    else:
+        say("patchable: NO (%s)" % info["support_message"])
+    say("HU IP: %s" % info["ip"])
+    if info["ip"] and info["ip"] != "0.0.0.0":
+        say("SSH port 22: %s" % ("OPEN (already unlocked)" if info["ssh_open"] else "closed"))
+    if require_supported and not info["supported"]:
+        raise EvfsPatchError(info["support_message"])
+    return info
 
 
 def flash_segment(client, addr, data, label):
@@ -171,13 +213,15 @@ def flash_segment(client, addr, data, label):
     say("  transferred %d blocks in %.1fs" % (blocks, time.time() - t0))
 
 
-def run_flash(client, image, args, known_good=True):
+def run_flash(client, image, args, profile, known_good=True):
     """Flash the three EVFS segments after session-02/L3 and the F15A record."""
     header = image[:8]
-    stream = image[8:8 + 0x01CD2BD6]
-    desc = image[8 + 0x01CD2BD6:]
-    if len(stream) != 0x01CD2BD6 or len(desc) != 0x18C:
-        raise ProtocolError("bad EVFS SWFL split")
+    stream = image[8:8 + profile["stream_len"]]
+    desc = image[8 + profile["stream_len"]:]
+    if header != str(profile["ubi_len"]).encode("ascii"):
+        raise ProtocolError("image size prefix does not match EVFS %s" % profile["version"])
+    if len(image) != profile["stock_len"] or len(desc) != 396:
+        raise ProtocolError("bad EVFS SWFL split/length for %s" % profile["version"])
     ns = types.SimpleNamespace(
         programming=True, flash_prep=True, wait=45.0, reset_wait=40.0,
         tester_id="FFFFFFFF", expect_btld=BTLD_EXPECTED,
@@ -198,8 +242,11 @@ def run_flash(client, image, args, known_good=True):
             r = client.request(HU, bytes.fromhex(
                 "31 01 02 02 12 40 07 FF FE 00 00 00"), bytes.fromhex("71 01 02 02"))
             say("CheckMemory response: %s" % r.hex(" "))
-            if known_good and r[4:5] != b"\x00":
-                say("CheckMemory is not 00 after the temporary patch (expected: SWE descriptor kept stock)")
+            if known_good:
+                say("CheckMemory status after temporary patch: 0x%s (01 expected: SWE descriptor kept stock)"
+                    % r[4:5].hex())
+            elif r[4:5] != b"\x00":
+                say("WARNING: stock SWFL CheckMemory returned 0x%s, expected 00" % r[4:5].hex())
         except Exception as exc:
             say("CheckMemory result: %r" % exc)
         say("sending reset 11 01")
@@ -308,27 +355,29 @@ def pscp_run(pscp, hostkey, password, args, timeout=90):
         raise RuntimeError("pscp timed out") from None
 
 
-def root_window_actions(ip, args, password):
+def root_window_actions(ip, args, password, profile):
     """Run on the just-booted patched EVFS: write switch, restore original bytes, verify."""
     say("root window at %s - connecting via SSH" % ip)
     hostkey = resolve_hostkey(ip, args)
     plink, pscp = ssh_env(args, ip, password, hostkey)
+    dm_path = "/bin/" + profile["debug_manager"]
     with tempfile.TemporaryDirectory(prefix="entrynav1-root-") as td:
         td = pathlib.Path(td)
         dm = td / "debug_mode_manager.patched"
         say("  downloading current debug_mode_manager...")
-        r = pscp_run(pscp, hostkey, password, ["root@%s:%s" % (ip, DEBUG_MANAGER_PATH), str(dm)])
+        r = pscp_run(pscp, hostkey, password, ["root@%s:%s" % (ip, dm_path), str(dm)])
         if r.returncode != 0:
             raise RuntimeError("pscp download failed: %s" % r.stderr.decode("utf-8", "replace")[-500:])
         raw = bytearray(dm.read_bytes())
-        if len(raw) != DEBUG_MANAGER_SIZE or hashlib.md5(raw).hexdigest() != PATCHED_DEBUG_MANAGER_MD5:
+        if (len(raw) != profile["debug_manager_size"]
+                or hashlib.md5(raw).hexdigest() != profile["patched_debug_manager_md5"]):
             raise RuntimeError("unexpected debug_manager in root window (not the patched build)")
-        if raw[DEBUG_MANAGER_OFFSET:DEBUG_MANAGER_OFFSET + 8] != PATCHED_DEBUG_STUB:
+        if raw[DEBUG_MANAGER_OFFSET:DEBUG_MANAGER_OFFSET + 8] != profile["patched_stub"]:
             raise RuntimeError("patched debug stub not at expected offset")
         raw[DEBUG_MANAGER_OFFSET:DEBUG_MANAGER_OFFSET + 8] = ORIGINAL_DEBUG_STUB
-        if hashlib.sha256(raw).hexdigest() != ORIGINAL_DEBUG_MANAGER_SHA256:
+        if hashlib.sha256(raw).hexdigest() != profile["original_debug_manager_sha256"]:
             raise RuntimeError("local byte reverse did not produce the original manager")
-        orig = td / "debug_manager-3.9.0.orig"
+        orig = td / "debug_manager.orig"
         orig.write_bytes(raw)
         say("  uploading original debug manager to /tmp/dm.orig...")
         r = pscp_run(pscp, hostkey, password, [str(orig), "root@%s:/tmp/dm.orig" % ip])
@@ -352,9 +401,9 @@ def root_window_actions(ip, args, password):
             "[ \"$new\" = \"%s\" ] || { echo ENTRYNAV1_ERROR_RESTORE_MISMATCH; exit 12; }\n"
             "[ \"$(id -u)\" = 0 ] || exit 13\n"
             "echo ENTRYNAV1_ROOT_WINDOW_OK\n"
-            % (DEBUG_MANAGER_PATH, PATCHED_DEBUG_MANAGER_MD5, SWITCH_PATH, SWITCH_PATH,
-               SWITCH_PATH, SWITCH_PATH, DEBUG_MANAGER_PATH, DEBUG_MANAGER_PATH,
-               ORIGINAL_DEBUG_MANAGER_MD5),
+            % (dm_path, profile["patched_debug_manager_md5"], SWITCH_PATH, SWITCH_PATH,
+               SWITCH_PATH, SWITCH_PATH, dm_path, dm_path,
+               profile["original_debug_manager_md5"]),
             encoding="ascii")
         r = plink_run(plink, hostkey, password, ip, script, 60)
         if isinstance(r, subprocess.TimeoutExpired):
@@ -376,10 +425,11 @@ def root_window_actions(ip, args, password):
         return hostkey
 
 
-def verify_after_reboot(ip, args, password, hostkey=None):
+def verify_after_reboot(ip, args, password, profile, hostkey=None):
     if not hostkey:
         hostkey = resolve_hostkey(ip, args)
     plink, _ = ssh_env(args, ip, password, hostkey)
+    dm_path = "/bin/" + profile["debug_manager"]
     with tempfile.TemporaryDirectory(prefix="entrynav1-verify-") as td:
         path = pathlib.Path(td) / "verify.sh"
         path.write_text(
@@ -388,7 +438,7 @@ def verify_after_reboot(ip, args, password, hostkey=None):
             "hexdump -C -n 2 %s\n"
             "%s status\n"
             "/usr/bin/fis_client get_scan_status 2>/dev/null || true\n"
-            % (DEBUG_MANAGER_PATH, SWITCH_PATH, DEBUG_MANAGER_PATH), encoding="ascii")
+            % (dm_path, SWITCH_PATH, dm_path), encoding="ascii")
         try:
             r = subprocess.run([plink, "-batch", "-hostkey", hostkey, "-pw", password,
                                 "root@" + ip, "-m", str(path)], capture_output=True, timeout=30)
@@ -397,7 +447,7 @@ def verify_after_reboot(ip, args, password, hostkey=None):
             return False
         out = r.stdout.decode("utf-8", "replace")
         say(out[-1200:])
-        return ORIGINAL_DEBUG_MANAGER_MD5 in out and "04 86" in out
+        return profile["original_debug_manager_md5"] in out and "04 86" in out
 
 
 def wait_normal_boot(gateway, tester, seconds):
@@ -420,31 +470,33 @@ def wait_normal_boot(gateway, tester, seconds):
 def build_or_load_patched(args):
     stock = pathlib.Path(args.stock_swfl).read_bytes()
     say("building patched EVFS from stock SWFL...")
+    profile = profile_for_stock(stock)
     patched = build_patched_swfl(stock)
-    say("  stock SHA-256:   %s" % STOCK_SHA256)
-    say("  patched SHA-256: %s" % hashlib.sha256(patched).hexdigest())
-    if hashlib.sha256(patched).hexdigest() != PATCHED_SHA256:
-        say("WARNING: builder output differs from the reference patched SHA; continuing with verified round-trip")
+    say("  EVFS version: %s (%s)" % (profile["version"], profile["debug_manager"]))
+    say("  stock SHA-256:   %s" % profile["stock_sha256"])
+    say("  patched SHA-256: %s" % profile["patched_sha256"])
     out = pathlib.Path(args.work_dir) if getattr(args, "work_dir", None) else None
     if out:
         out.mkdir(parents=True, exist_ok=True)
         p = out / "swfl_00002465_patched.bin"
         p.write_bytes(patched)
         say("  wrote", p)
-    return patched
+    return patched, profile
 
 
 def cmd_build(args):
-    patched = build_or_load_patched(args)
-    if not getattr(args, "work_dir", None):
-        out = pathlib.Path("swfl_00002465_patched.bin")
-        out.write_bytes(patched)
-        say("wrote", out)
+    stock = args.stock_swfl.read_bytes()
+    profile = profile_for_stock(stock)
+    patched = build_patched_swfl(stock)
+    args.output.write_bytes(patched)
+    say("version: %s (%s)" % (profile["version"], profile["debug_manager"]))
+    say("wrote %s (%d bytes)" % (args.output, len(patched)))
     return 0
 
 
 def cmd_preflight(args):
     gateway = resolve_gateway(args)
+    args.gateway = gateway
     with HsfzClient(gateway, timeout=args.timeout, pending_timeout=args.pending_timeout,
                     tester=int(args.tester_address, 16)) as c:
         preflight_client(c, args)
@@ -459,17 +511,24 @@ def connect_for(args):
 
 def cmd_unlock(args):
     gateway, client = connect_for(args)
+    args.gateway = gateway
     password = None
     try:
         with client as c:
-            _entries, ip = preflight_client(c, args)
-            if ip and ssh_port(ip):
+            info = preflight_client(c, args)
+            ip = info["ip"]
+            if info["ssh_open"]:
                 say("SSH is already open at %s; no changes needed." % ip)
                 return 0
             if args.preflight:
                 return 0
             password = find_password(args)
-            patched = build_or_load_patched(args)
+            patched, profile = build_or_load_patched(args)
+            if profile["version"] != info["evfs_version"]:
+                raise EvfsPatchError(
+                    "stock SWFL version %s does not match HU EVFS version %s"
+                    % (profile["version"], info["evfs_version"])
+                )
             if not args.yes:
                 say("This will erase and reflash the EVFS of the connected HU, then create a temporary")
                 say("root window. Type UNLOCK to continue (run with --yes for non-interactive).")
@@ -477,7 +536,7 @@ def cmd_unlock(args):
                     say("aborted")
                     return 2
             say("flashing patched EVFS over UDS...")
-            run_flash(c, patched, args)
+            run_flash(c, patched, args, profile)
     except (ProtocolError, TimeoutError, OSError, EvfsPatchError) as exc:
         say("STOP: %s" % exc)
         return 2
@@ -491,14 +550,14 @@ def cmd_unlock(args):
         say("ERROR: SSH window did not open. Do not keep retrying blindly; reflash stock EVFS")
         say("with the restore command or a full E-Sys HU update.")
         return 3
-    hostkey = root_window_actions(ip, args, password)
+    hostkey = root_window_actions(ip, args, password, profile)
     say("waiting for stable debug boot...")
     time.sleep(args.post_reboot_delay)
     ip2 = wait_normal_boot(gateway, int(args.tester_address, 16), args.reboot_timeout)
     if not ip2:
         say("ERROR: SSH did not come back after reboot")
         return 4
-    ok = verify_after_reboot(ip2, args, password, hostkey)
+    ok = verify_after_reboot(ip2, args, password, profile, hostkey)
     say("FINAL: SSH %s at %s | state %s" % ("OK" if ok else "UNVERIFIED", ip2,
                                               "stock EVFS + stock debug_manager + switch"))
     return 0 if ok else 5
@@ -509,8 +568,10 @@ def cmd_root_window(args):
         say("STOP: root-window needs --gateway for the post-reboot check")
         return 2
     gateway = resolve_gateway(args)
+    args.gateway = gateway
     tester = int(args.tester_address, 16)
     password = find_password(args)
+    profile = profile_for_stock(pathlib.Path(args.stock_swfl).read_bytes())
     ip = args.ssh_ip
     if not ip:
         say("waiting for SSH window...")
@@ -518,29 +579,31 @@ def cmd_root_window(args):
     if not ip:
         say("no SSH window")
         return 2
-    hostkey = root_window_actions(ip, args, password)
+    hostkey = root_window_actions(ip, args, password, profile)
     say("rebooting into stable debug mode...")
     time.sleep(args.post_reboot_delay)
     ip2 = wait_normal_boot(gateway, tester, args.reboot_timeout) if gateway else None
     if not ip2:
         say("reboot: SSH did not come back")
         return 4
-    ok = verify_after_reboot(ip2, args, password, hostkey)
+    ok = verify_after_reboot(ip2, args, password, profile, hostkey)
     say("FINAL: SSH %s at %s" % ("OK" if ok else "UNVERIFIED", ip2))
     return 0 if ok else 5
 
 
 def cmd_restore(args):
     gateway, client = connect_for(args)
+    args.gateway = gateway
     stock = pathlib.Path(args.stock_swfl).read_bytes()
-    if hashlib.sha256(stock).hexdigest() != STOCK_SHA256:
-        say("warning: given SWFL is not the known stock SHA; refusing to flash")
-        return 2
+    profile = profile_for_stock(stock)
     with client as c:
-        preflight_client(c, args)
+        info = preflight_client(c, args, require_supported=False)
+        if info["evfs_version"] and info["evfs_version"] != profile["version"]:
+            say("WARNING: HU reports EVFS %s but supplied stock SWFL is %s"
+                % (info["evfs_version"], profile["version"]))
         if not args.yes and input("Type RESTORE to reflash the stock EVFS> ").strip() != "RESTORE":
             return 2
-        run_flash(c, stock, args, known_good=False)
+        run_flash(c, stock, args, profile, known_good=False)
     say("stock EVFS written; unit should return to normal field mode after reboot")
     return 0
 
@@ -555,7 +618,7 @@ def add_network_args(p):
 
 def add_ssh_args(p, need_flash=True):
     p.add_argument("--stock-swfl", type=pathlib.Path, required=need_flash,
-                   help="stock swfl_00002465.bin.130_026_001 from your PSdZData")
+                   help="stock swfl_00002465.bin.<version> from your PSdZData (010_006_019, 130_016_001 or 130_026_001)")
     p.add_argument("--l3-key", type=pathlib.Path, required=need_flash,
                    help="your own BTLD 00001ABA L3 key file (never included)")
     p.add_argument("--work-dir", type=pathlib.Path, default=pathlib.Path("work"))
@@ -598,15 +661,6 @@ def main(argv=None):
     r.set_defaults(func=cmd_restore)
 
     args = ap.parse_args(argv)
-    if args.cmd == "build":
-        try:
-            patched = build_patched_swfl(args.stock_swfl.read_bytes())
-            args.output.write_bytes(patched)
-            say("wrote %s (%d bytes)" % (args.output, len(patched)))
-            return 0
-        except Exception as exc:
-            say("STOP: %s" % exc)
-            return 2
     try:
         return args.func(args)
     except (ProtocolError, TimeoutError, OSError) as exc:

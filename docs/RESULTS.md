@@ -56,3 +56,25 @@ the results above.
 
 Before relying on it, test on a bench unit with a known-good stock SWFL/E-Sys recovery path
 and confirm the 8-byte reverse equals the original manager hash.
+
+## 2026-12-30 multi-version update
+
+All three stock `swfl_00002465` versions were patched and SHA-256 verified offline through
+`entrynav1_evfs_patch.py`:
+
+- `010_006_019` -> `f18c8bb9d6cc610edd8392f7543e9b37d4eccb9f1d6abbaf5a4e7ce782de18b6`
+- `130_016_001` -> `bcdc06fba654505c7d6a5b5555b456de5a94a47a88123b26463d41c00f6dd870`
+- `130_026_001` -> `a44b39fb064cad42d995dd956989d62603fbc15b07bd5fc7f0c1e8aa0d82e7d5`
+  (the only one that has also been booted on the bench)
+
+`tests/test_evfs_builder.py` rebuilt all three from the local PSdZData stock files and
+matched these hashes. The 130_016_001 build uses LZMA preset 7 (16 MiB dictionary) to fit
+its fixed stream slot; the 3.5.0 build uses the equivalent `mov r0,#0; mov pc,lr` stub to fit
+its 2,040-byte UBIFS slot. Neither of these two new versions has been flashed on hardware.
+
+The Tkinter GUI (`entrynav1_ssh_unlock_gui.py`) was smoke-tested with the local INI and a
+synthetic supported inventory: it loaded config/key status, populated the SVK tree,
+highlighted BTLD/EVFS rows, showed the patchable banner and enabled the unlock button.
+The local `entrynav1.ini` contains real values and remains untracked (`.gitignore`); only
+the placeholder `entrynav1.example.ini` is committed. A real HU connection for the GUI
+could not be tested because the unit was offline.
