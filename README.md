@@ -1,5 +1,8 @@
 # EntryNav1 SSH unlock
 
+**Windows downloads:** [GitHub Release v1.0.0](https://github.com/BimmerSLO/entrynav1/releases/tag/v1.0.0)
+— SSH Exploiter, both ZIP packages, launchers and SHA-256 checksums.
+
 SSH-enable tooling for the first-generation BMW/MINI **EntryNav1** (`HU_ENTRYNAV`,
 ARMv7 Linux, software 130.026.001). The repository contains:
 
