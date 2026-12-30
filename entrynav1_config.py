@@ -60,8 +60,16 @@ class EntryNav1Config:
         self.gateway = (cfg.get("connection", "gateway", fallback="").strip() or None)
         self.tester_address = _int(cfg.get("connection", "tester_address", fallback="F4"), 16)
         self.stock_swfl = _path(base, cfg.get("connection", "stock_swfl", fallback=""))
-        self.f15a = _hex_bytes(cfg.get("connection", "f15a", fallback="")) or bytes.fromhex(
-            "26 12 29 8F 04 D2 01 00 00 10 00 00 00")
+        raw_f15a = cfg.get("connection", "f15a", fallback="").strip()
+        if raw_f15a.lower() in ("", "auto"):
+            self.f15a = None  # auto: read this car's 13-byte F15A from F101
+        else:
+            try:
+                self.f15a = _hex_bytes(raw_f15a)
+            except ValueError as exc:
+                raise ConfigError("f15a must be 13 hex bytes or 'auto'") from exc
+            if len(self.f15a) != 13:
+                raise ConfigError("f15a must be exactly 13 bytes")
         self.work_dir = _path(base, cfg.get("connection", "work_dir", fallback="work"))
         self.timeout = float(cfg.get("connection", "timeout", fallback="10"))
         self.pending_timeout = float(cfg.get("connection", "pending_timeout", fallback="60"))

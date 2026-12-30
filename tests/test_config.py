@@ -57,6 +57,26 @@ class ConfigTest(unittest.TestCase):
             self.assertEqual(cfg.key_for("00001ABA", "L3"),
                              pathlib.Path(td) / "keys" / "l3_00001ABA.py")
 
+    def test_f15a_auto_and_explicit(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = pathlib.Path(td) / "entrynav1.ini"
+            for value, expected in (
+                ("", None),
+                ("auto", None),
+                ("26 12 29 8F 04 D2 01 00 00 10 00 00 00", bytes.fromhex(
+                    "26 12 29 8F 04 D2 01 00 00 10 00 00 00")),
+            ):
+                path.write_text("[connection]\nf15a = %s\n" % value, encoding="utf-8")
+                cfg = read_config(path)
+                self.assertEqual(cfg.f15a, expected)
+
+    def test_f15a_must_be_13_bytes(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = pathlib.Path(td) / "entrynav1.ini"
+            path.write_text("[connection]\nf15a = 00 11 22\n", encoding="utf-8")
+            with self.assertRaises(ConfigError):
+                read_config(path)
+
     def test_missing_key_raises(self):
         with tempfile.TemporaryDirectory() as td:
             path = pathlib.Path(td) / "entrynav1.ini"

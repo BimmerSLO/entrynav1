@@ -54,8 +54,9 @@ Expected CheckMemory response:
 
 ### EVFS flash UDS sequence used
 
-After session 02 + L3 SecurityAccess (BTLD 00001ABA key), with the captured 13-byte F15A
-record `26 12 29 8F 04 D2 01 00 00 10 00 00 00`:
+After session 02 + L3 SecurityAccess (BTLD 00001ABA key), the flasher writes this car's
+13-byte long F15A fingerprint, read from the F101 header (or supplied explicitly with
+`--f15a`):
 
 1. `22 2504` (flash timing read, twice)
 2. `2E F15A ...` → `6E F15A`
@@ -67,9 +68,12 @@ record `26 12 29 8F 04 D2 01 00 00 10 00 00 00`:
 5. `31 01 02 02 12 40 07 FF FE 00 00 00` → `71 01 02 02 01`
 6. `11 01` reset
 
-The F15A record was originally read from a real E-Sys traffic capture. If a future session
-rejects this stale record, capture a fresh one (`2E F15A ...` from E-Sys) and pass it with
-`--f15a`.
+The F15A value is normally read from the connected car's `22 F1 01` (F101) response: when
+the long form is present, the SVK count is at body bytes 2–4 and the 13-byte fingerprint at
+body bytes 4–17. If a car does not return that long fingerprint, the tool refuses the flash
+and asks for an explicit `--f15a`; it never falls back to another car's captured value.
+The old E-Sys-trace value is therefore no longer a default. An explicit `--f15a` remains
+available for a recovery case where the F101 response lacks the long fingerprint.
 
 ## The switch and debug mode
 

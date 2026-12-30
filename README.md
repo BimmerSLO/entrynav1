@@ -165,6 +165,8 @@ console build for debugging.
 - gateway and HU respond; VIN shown (UDS DID F190, gateway discovery fallback)
 - BTLD is `00001ABA`; EVFS is `SWFL_00002465` with a supported version
 - the configured stock SWFL SHA-256 selects the same version as the HU
+- a 13-byte F15A fingerprint is available from the HU (read from F101 automatically,
+  or explicitly configured in the INI)
 - an L3 key for the HU's BTLD is configured; L4 is loaded and displayed if present (not used
   by the unlock sequence)
 - SSH password is configured and TCP 22 is not already open
@@ -198,7 +200,8 @@ E = 65537
 MODLEN = 256
 ```
 
-Other INI fields: `gateway`, `tester_address`, `stock_swfl`, optional `f15a`, `work_dir`,
+Other INI fields: `gateway`, `tester_address`, `stock_swfl`, optional `f15a` (blank or
+`auto` = read this car's value from F101; explicit 13 bytes = override), `work_dir`,
 `timeout`, timeouts, `[ssh] username/password/hostkey_sha256/plink/pscp`.
 Relative paths resolve from the INI file's folder.
 
@@ -224,7 +227,10 @@ python entrynav1_ssh_unlock.py restore ... --stock-swfl ... --l3-key ...
 ```
 
 `unlock` prompts for the SSH password before flashing if it is not in
-`ENTRYNAV1_SSH_PASSWORD`/`--password-file`. It stops if TCP 22 is already open. Other
+`ENTRYNAV1_SSH_PASSWORD`/`--password-file`. It stops if TCP 22 is already open.
+`unlock` and `restore` read this car's 13-byte F15A fingerprint from the F101 header
+automatically. If the car does not return it, pass the value explicitly with
+`--f15a`; the tool will not fall back to another car's captured value. Other
 subcommands: `root-window` to resume at an existing SSH window.
 
 ## Offline tests

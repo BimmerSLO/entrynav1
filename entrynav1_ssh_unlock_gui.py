@@ -337,17 +337,21 @@ class App:
         self.ssh_var.set("OPEN" if info.get("ssh_open") else "closed")
         self.evfs_var.set("SWFL_00002465_%s" % info["evfs_version"] if info.get("evfs_version") else "not found")
         p = info.get("profile")
+        f15a_text = (info["f15a"].hex(" ") if info.get("f15a")
+                     else "not returned — set this car's f15a explicitly in the INI")
         if info.get("supported") and p:
             self.patch_var.set("PATCHABLE — %s is supported (profile %s, %s)" % (
                 info["evfs_version"], p["version"], p["debug_manager"]))
             self.patch_label.configure(fg="#176b29")
             self.detail_var.set("The connected HU has the exact SWFL version for this patch. "
                                 "The original debug manager will be downloaded, reversed 8 bytes, "
-                                "verified against the stock SHA-256, and restored before reboot.")
+                                "verified against the stock SHA-256, and restored before reboot.\n"
+                                "F15A from F101: " + f15a_text)
         else:
             self.patch_var.set("NOT PATCHABLE — %s" % (info.get("support_message") or "unsupported EVFS"))
             self.patch_label.configure(fg="#b00000")
-            self.detail_var.set("Supported EVFS SWFL_00002465 versions: " + ", ".join(EVFS_VERSIONS))
+            self.detail_var.set("Supported EVFS SWFL_00002465 versions: " + ", ".join(EVFS_VERSIONS) +
+                                "\nF15A from F101: " + f15a_text)
         # inventory
         for i in self.tree.get_children():
             self.tree.delete(i)
@@ -413,6 +417,9 @@ class App:
                 self.cfg.key_for(btlds[0], "L3")
                 if not self.cfg.password:
                     raise RuntimeError("SSH password is missing in the INI.")
+                if self.cfg.f15a is None and not self.info.get("f15a"):
+                    raise RuntimeError("F101 did not return a 13-byte F15A fingerprint; "
+                                       "set this car's f15a in the INI.")
                 reason = ("READY — EVFS %s matches stock SWFL; %s/%s. "
                           "Click Full SSH unlock (about 21 min UDS transfer)." %
                           (self.info["evfs_version"], prof["version"], prof["debug_manager"]))

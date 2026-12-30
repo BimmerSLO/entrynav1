@@ -1,3 +1,4 @@
+import argparse
 import sys
 import pathlib
 import unittest
@@ -8,8 +9,13 @@ sys.path.insert(0, str(ROOT))
 import entrynav1_ssh_unlock as core  # noqa: E402
 
 
-def make_svk_response(entries):
-    body = bytearray(7)
+def make_svk_response(entries, fingerprint=None):
+    if fingerprint is None:
+        body = bytearray(7)
+    else:
+        body = bytearray(17)
+        body[0:2] = b"\x01\x01"
+        body[4:17] = fingerprint
     body[2:4] = len(entries).to_bytes(2, "big")
     for kind, number, version in entries:
         body += bytes([kind]) + number.to_bytes(4, "big") + bytes(version)
@@ -17,9 +23,9 @@ def make_svk_response(entries):
 
 
 class FakeHsfz:
-    def __init__(self, entries):
+    def __init__(self, entries, fingerprint=None):
         self.entries = entries
-        self.resp = make_svk_response(entries)
+        self.resp = make_svk_response(entries, fingerprint)
 
     def request(self, target, uds, expected=None):
         if uds == bytes.fromhex("22 F1 01"):
@@ -47,13 +53,46 @@ class InventoryTest(unittest.TestCase):
         self.assertEqual(info["vin"], "0" + "A" * 16)
         self.assertEqual(info["btld_numbers"], ["00001ABA"])
         self.assertEqual(len(info["entries"]), 5)
+        self.assertIsNone(info["f15a"])
+
+    def test_f15a_fingerprint_is_read_from_f101(self):
+        entries = [
+            (0x06, 0x1ABA, (130, 26, 1)),
+            (0x08, 0x2465, (130, 26, 1)),
+        ]
+        fingerprint = bytes(range(1, 14))
+        info = core.inspect_unit(FakeHsfz(entries, fingerprint))
+        self.assertEqual(info["f15a"], fingerprint)
 
     def test_unsupported_evfs_version_is_reported(self):
         entries = [(0x06, 0x1ABA, (130, 26, 1)), (0x08, 0x2465, (130, 99, 1))]
         info = core.inspect_unit(FakeHsfz(entries))
         self.assertFalse(info["supported"])
         self.assertIsNone(info["profile"])
+        self.assertIsNone(info["f15a"])
         self.assertIn("not in the supported", info["support_message"])
+
+
+class F15AResolutionTest(unittest.TestCase):
+    def test_explicit_override_wins(self):
+        explicit = bytes(range(20, 33))
+        info = {"f15a": bytes(range(1, 14))}
+        self.assertEqual(core.resolve_f15a(explicit, info), explicit)
+
+    def test_auto_uses_f101_fingerprint(self):
+        from_f101 = bytes(range(1, 14))
+        self.assertEqual(core.resolve_f15a(None, {"f15a": from_f101}), from_f101)
+
+    def test_missing_fingerprint_requires_explicit_value(self):
+        with self.assertRaises(core.ProtocolError):
+            core.resolve_f15a(None, {"f15a": None})
+
+    def test_cli_parser_accepts_auto_or_13_bytes(self):
+        self.assertIsNone(core.parse_f15a_arg("auto"))
+        self.assertIsNone(core.parse_f15a_arg(""))
+        self.assertEqual(len(core.parse_f15a_arg("00" * 13)), 13)
+        with self.assertRaises(argparse.ArgumentTypeError):
+            core.parse_f15a_arg("00" * 12)
 
 
 if __name__ == "__main__":

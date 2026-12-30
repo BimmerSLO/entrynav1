@@ -273,6 +273,27 @@ def parse_svk(response):
     return entries
 
 
+def parse_svk_fingerprint(response):
+    """Return the 13-byte long F15A fingerprint from the F101 header, if present.
+
+    Some F101 responses carry the programming fingerprint used by E-Sys's
+    authenticateECUforFlash between the SVK count and the entry table.  Return
+    None for older/short responses or layouts where it is absent, so callers
+    can require an explicit --f15a override instead of using another car's value.
+    """
+    if not response.startswith(bytes.fromhex("62 F1 01")):
+        raise ProtocolError("F101 response header mismatch")
+    body = response[3:]
+    if len(body) < 17:
+        return None
+    count = int.from_bytes(body[2:4], "big")
+    if not (1 <= count <= 512):
+        return None
+    if len(body) - count * 8 != 17:
+        return None
+    return body[4:17]
+
+
 def format_entry(entry):
     kind, number, version = entry
     return "%s_%08X_%03d_%03d_%03d" % (SVK_TYPES.get(kind, "TYPE_%02X" % kind), number, *version)
