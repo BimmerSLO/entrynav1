@@ -123,3 +123,16 @@ omits VIN, L3/L4 key values, root crypt hash, password and IP addresses.
 SWFL_00002465 only, with three versions (one bench-verified; two offline-only) and explicitly
 not all EntryNav1 variants. The test suite passed with 19 tests (2 new report-sanitization
 tests). The v1.1.0 release adds this report export to the public Windows build.
+
+## EVFS generalization investigation (round 2)
+
+The debug-manager original 8-byte stub occurs five times in each known EVFS UBI, so the stub
+alone is not unique. A 24-byte signature (16-byte context prefix + original stub) is unique in
+all three images and always points at decompressed-block offset 3104. Added
+`entrynav1_evfs_discover.py` and a test to report the candidate node offset/length and the
+debug-manager name seen in UBIFS metadata for a future stock image. It is a maintainer aid,
+not an automatic support bypass; `docs/COMPATIBILITY.md` documents the remaining review work.
+
+No additional SWFL_00002465 stock versions were found locally: `C:\Data\psdzdataold` has the
+same three, and the MEGA-linked full PSdZData 4.46.11 at `E:\Data\psdzdata` points to an
+unavailable `M:` target. The test suite is now 20 tests.

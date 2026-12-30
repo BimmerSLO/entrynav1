@@ -61,3 +61,17 @@ To make a new EntryNav1 variant truly supported, we need:
 No single software change can validate hardware it has never seen. The aim is to use these
 reports to add profiles only where the stock image and hardware evidence exist, while
 continuing to refuse unknown units safely.
+
+## Maintainer analysis aid
+
+`entrynav1_evfs_discover.py <stock_swfl>` decompresses and validates a stock EVFS, identifies
+whether it is one of the known profiles, and scans for the debug-manager patch site. It uses
+the 24-byte context signature around the original `check_debug_mode` stub, which is unique
+at block offset 3104 in all three known EVFS versions, and reports the matching data-node
+offset/length plus the debug-manager name seen in UBIFS metadata. This does not add support
+automatically; it speeds up reviewed profile authoring for a new stock image. The script is a
+maintainer aid, is not included in the Windows EXE, and needs `python-lzo`.
+
+The remaining profile fields (debug-manager size/hashes and the known-good patched hash)
+still require extracting/verifying the debug manager and a reviewed build; there is no
+automatic “unknown EVFS is now supported” switch.

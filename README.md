@@ -288,6 +288,7 @@ The exact stock-switch test: `0x0486 % 0x269 == 0x21D` -> debug branch.
 | `entrynav1_compat.py` | Sanitized JSON compatibility-report builder (SVK/F15A/support decision; no VIN or secrets). |
 | `entrynav1_ssh_unlock.py` | CLI + shared unlock/inspect core. |
 | `entrynav1_evfs_patch.py` | EVFS profile table and offline patched-SWFL builder (3 versions). |
+| `entrynav1_evfs_discover.py` | Maintainer aid: locate/examine the debug-manager candidate in a future stock EVFS. |
 | `entrynav1_uds.py` | HSFZ/UDS transport, SVK, VIN (F190), L3 auth, flash-prep. |
 | `entrynav1_config.py` | INI reader for connection, SSH and inline/path L3/L4 keys. |
 | `entrynav1.example.ini` | Template only; copy to `entrynav1.ini`. |
