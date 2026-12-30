@@ -427,6 +427,9 @@ class App:
             self.unlock_btn.configure(state="normal")
         else:
             self.unlock_btn.configure(state="disabled")
+        if not self.busy:
+            self.read_btn.configure(state="normal")
+            self.ini_btn.configure(state="normal")
 
     def unlock_clicked(self):
         if self.busy or not self.cfg or not self.info:

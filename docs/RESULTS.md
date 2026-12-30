@@ -78,3 +78,20 @@ highlighted BTLD/EVFS rows, showed the patchable banner and enabled the unlock b
 The local `entrynav1.ini` contains real values and remains untracked (`.gitignore`); only
 the placeholder `entrynav1.example.ini` is committed. A real HU connection for the GUI
 could not be tested because the unit was offline.
+
+## SSH Exploiter validation (2026-12-30)
+
+`ssh_exploiter.py` was added as a separate PSdZData-driven GUI. Against the local
+PSdZData it found the three `swfl_00002465` versions and derived both L3 and L4 RSA
+private keys for BTLD 00001ABA in memory (1024-bit each); the derived values exactly matched
+the separately extracted local key files. It scanned the selected stock EVFS UBIFS and
+found the root crypt hash in all three builds: `des-crypt` for 130_016_001 and 130_026_001
+and `md5-crypt` for 010_006_019. The known root password verified against both DES hashes;
+a wrong password was rejected. No password or key value is logged.
+
+The full 10-test suite passed (including the earlier builder/config/inventory tests) once
+`ENTRYNAV1_TEST_PASSWORD` was supplied through the local private reference. The new
+`--self-test` mode also passed inside the frozen `SSH_Exploiter.exe` (PyInstaller one-file
+windowed), proving the bundled Crypto/cryptography/Pillow/passlib/lzo stack works. The
+frozen GUI was smoke-tested with real PSdZData plus a synthetic HU inventory; the live
+vehicle connect path could not be re-tested because the bench HU was offline.

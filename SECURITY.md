@@ -15,6 +15,12 @@ the SSH password with `getpass` (not stored). Optional `ENTRYNAV1_SSH_PASSWORD` 
 That INI is in `.gitignore`; only the placeholder `entrynav1.example.ini` is committed.
 `.gitignore` also excludes the common key/password/firmware names.
 
+SSH Exploiter (`ssh_exploiter.py`) does not need an INI. It derives the L3/L4 RSA keys in
+memory for the HU's BTLD from the user-selected PSdZData security files and the E-Sys
+`resource.jar` logo passphrase. It reads the root crypt hash from the selected stock EVFS
+and checks the entered root password with `passlib` before enabling any patch/flash. It writes
+neither the derived keys nor the password to disk or logs.
+
 For automation, the password is passed to the local PuTTY `plink.exe`/`pscp.exe` process via
 its `-pw` option, so it is visible to a local process-list viewer while a command runs. It is
 not written to a file by this tool. If that is a concern, run the tool on a single-user bench

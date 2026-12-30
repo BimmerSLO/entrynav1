@@ -4,11 +4,15 @@ SSH-enable tooling for the first-generation BMW/MINI **EntryNav1** (`HU_ENTRYNAV
 ARMv7 Linux, software 130.026.001). The repository contains:
 
 - a **Tkinter desktop application** (read gateway/HU, VIN, full SVK inventory, patchability check, full unlock);
+- **SSH Exploiter** — a PSdZData-driven app: pick PSdZData, read the HU, auto-derive L3/L4 keys,
+  verify the PSdZData BTLD/SWFL match, verify the root password against the EVFS crypt hash, then patch and unlock;
 - the original command-line tools;
 - an offline EVFS **builder for all three PSdZData `swfl_00002465` versions**.
 
 No BMW firmware, L3/L4 keys, passwords, VINs or other private data are in this repository.
-The GUI reads those from a local `entrynav1.ini` which is in `.gitignore`.
+The original GUI reads keys/passwords from a local `entrynav1.ini` which is in `.gitignore`.
+SSH Exploiter derives L3/L4 from your selected PSdZData at runtime and reads the root password
+hash from the stock EVFS; it stores no key or password file.
 
 > **Status and risk.** The 130_026_001 profile and the full procedure were executed manually on
 > our bench unit on 2026-12-29. The 010_006_019 and 130_016_001 patches are built offline and
@@ -38,6 +42,62 @@ Two version-specific details:
 - **130_016_001** needs LZMA preset 7 (16 MiB dictionary) to fit the fixed 30,241,120-byte
   stream slot; default 8 MiB dictionary is slightly too large. It is a valid standard LZMA
   stream and round-trips, but that version has not been booted on hardware yet.
+
+## SSH Exploiter — automatic PSdZData-driven unlock
+
+**`ssh_exploiter.py`** is a separate GUI with one PSdZData-driven flow:
+
+1. **Select the PSdZData folder** (Browse…). It scans `security/` and the
+   `swe/swfl/swfl_00002465.bin.*` / `swe/btld/btld_00001aba.bin.*` files.
+2. **Connect & read HU** auto-discovers the gateway over UDP 6811 and reads VIN, IP,
+   SSH state and the complete SVK inventory.
+3. It compares the HU's **BTLD 00001ABA** and **SWFL_00002465** versions with the files in the
+   selected PSdZData (including the stock SWFL SHA profile check).
+4. It **automatically derives both the L3 and L4 RSA keys** for the HU's BTLD from
+   `security/sec_auth_l3.xml` / `sec_auth_l4.xml` + `sec_security.lic` +
+   `sec_keyreference.xml` and the E-Sys logo passphrase. There are no key files to select.
+   The E-Sys `resource.jar` containing `bmw_logo.png` / `bmw_mini_logo.png` is searched
+   automatically under `C:\EC-APPS\E-Sys*\lib\PsdZ\resource.jar`. If yours is elsewhere, set
+   `SSH_EXPLOITER_RESOURCE_JAR` to the `resource.jar` path.
+5. **The only text the user enters is the SSH root password.** It is checked against the
+   root hash found in the selected stock EVFS: **DES crypt** (13-character hash) on the
+   130_x builds; the older 010 build uses MD5-crypt and is handled as well. A wrong password
+   aborts before any patch or flash.
+6. Only when versions match, both keys are derived and the password matches does the
+   **Patch SWFL and unlock SSH…** button enable the existing full unlock procedure.
+
+Run from source:
+
+```powershell
+python -m pip install -r requirements.txt
+python ssh_exploiter.py
+# optionally prefill the path:
+python ssh_exploiter.py --psdzdata C:\Data\psdzdata
+```
+
+Build its windowed EXE:
+
+```powershell
+python build_exe.py --app exploiter
+```
+
+This creates `dist\SSH_Exploiter.exe` and `dist\Run_SSH_Exploiter.cmd`. Use the `.cmd`
+launcher for the same local-TEMP reason as the other EXE. No `entrynav1.ini` is needed here:
+SSH Exploiter has no INI and asks only for PSdZData plus the password.
+
+![SSH Exploiter preview](docs/images/ssh_exploiter_preview.png)
+
+Offline checks with the real PSdZData confirm the three SWFL versions, exact L3/L4 key
+derivation, shadow-hash extraction and DES password verification. The live Connect/Read HU
+path could not be re-tested because the bench HU was offline; the HU inventory screen was
+smoke-tested with synthetic SVK data.
+
+Offline diagnostic (works without a HU):
+
+```powershell
+python ssh_exploiter.py --self-test --psdzdata C:\Data\psdzdata
+# optional: set SSH_EXPLOITER_SELF_TEST_PASSWORD to also verify the DES password check
+```
 
 ## Quick start — GUI
 
@@ -188,12 +248,14 @@ The exact stock-switch test: `0x0486 % 0x269 == 0x21D` -> debug branch.
 | File | What it is |
 |---|---|
 | `entrynav1_ssh_unlock_gui.py` | Tkinter application. |
+| `ssh_exploiter.py` | SSH Exploiter GUI: PSdZData picker, HU/SVK read, auto key search, password-gated patch/unlock. |
+| `entrynav1_psdzdata.py` | PSdZData scan, logo/session-key derivation of L3+L4, EVFS shadow hash + crypt verify. |
 | `entrynav1_ssh_unlock.py` | CLI + shared unlock/inspect core. |
 | `entrynav1_evfs_patch.py` | EVFS profile table and offline patched-SWFL builder (3 versions). |
 | `entrynav1_uds.py` | HSFZ/UDS transport, SVK, VIN (F190), L3 auth, flash-prep. |
 | `entrynav1_config.py` | INI reader for connection, SSH and inline/path L3/L4 keys. |
 | `entrynav1.example.ini` | Template only; copy to `entrynav1.ini`. |
-| `build_exe.py`, `requirements-build.txt` | Optional PyInstaller one-file windowed EXE build. |
+| `build_exe.py`, `requirements-build.txt` | Optional PyInstaller one-file windowed EXE build (`--app unlock` default, or `--app exploiter`). |
 | `docs/TECHNICAL.md`, `docs/PATCH_REPORT.md`, `docs/RESULTS.md` | Protocol details and verified results. |
 
 ## Safety / secrets

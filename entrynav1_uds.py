@@ -312,7 +312,7 @@ def identify_and_key(client, key_source, expect_btld=None, log=print):
         raise ProtocolError("BTLD does not match --expect-btld")
     if isinstance(key_source, Mapping):
         key = load_l3_key(key_source)
-        log("  L3 key: inline INI values (%d-bit)" % key["L3_N"].bit_length())
+        log("  L3 key: inline key mapping (%d-bit)" % key["L3_N"].bit_length())
     else:
         key_path = pathlib.Path(key_source)
         if not key_path.exists():
