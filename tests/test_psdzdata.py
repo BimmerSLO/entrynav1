@@ -1,13 +1,14 @@
 import os
 import pathlib
 import sys
+import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from entrynav1_psdzdata import (  # noqa: E402
-    derive_keys, find_root_shadow_hash, scan_psdzdata, verify_password,
+    PszDataError, derive_keys, find_root_shadow_hash, scan_psdzdata, verify_password,
 )
 
 
@@ -41,6 +42,23 @@ class PsdzDataTest(unittest.TestCase):
             self.assertTrue(pow(pow(12345, k[level + "_D"], k[level + "_N"]),
                                 k[level + "_E"], k[level + "_N"]) == 12345)
         self.assertNotEqual(keys["L3"]["L3_N"], keys["L4"]["L4_N"])
+
+    def test_explicit_esys_directory_and_jar(self):
+        automatic = derive_keys(self.scan, "00001ABA")
+        label = automatic["resource_jar"]
+        jar = pathlib.Path(label.split("resource.jar: ", 1)[1])
+        install_dir = jar.parents[2]
+        self.assertTrue((install_dir / "lib" / "PsdZ" / "resource.jar").is_file())
+        by_dir = derive_keys(self.scan, "00001ABA", resource_jar=str(install_dir))
+        by_jar = derive_keys(self.scan, "00001ABA", resource_jar=str(jar))
+        for level in ("L3", "L4"):
+            self.assertEqual(by_dir[level], automatic[level])
+            self.assertEqual(by_jar[level], automatic[level])
+
+    def test_invalid_explicit_esys_does_not_silently_fallback(self):
+        with tempfile.TemporaryDirectory() as td:
+            with self.assertRaises(PszDataError):
+                derive_keys(self.scan, "00001ABA", resource_jar=td)
 
     def test_shadow_hash_and_password(self):
         p = os.environ.get("ENTRYNAV1_TEST_PASSWORD")

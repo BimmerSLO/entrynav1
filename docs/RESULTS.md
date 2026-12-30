@@ -181,3 +181,15 @@ CAFD SVK entry after an EVFS flash remains **bench-unverified**; the GUI reports
 unverified/no CAFD, or failed and E-Sys coding is still the fallback. Added six coding module
 tests plus two unlock-flow integration tests (capture-before-flash and restore-after-verify);
 the full suite is now 36 tests.
+
+## E-Sys installation folder (v1.4.0 work)
+
+Added an optional **E-Sys installation folder** text field with a folder picker to SSH
+Exploiter. It is used only for automatic L3/L4 key derivation from full PSdZData; blank means
+auto-search under C:\EC-APPS\E-Sys* etc., and the CLI equivalent is `--esys`. An explicit
+selection is exclusive (no silent fallback): it accepts an E-Sys install dir containing
+lib/PsdZ/resource.jar, a direct resource.jar path, or an EC-APPS-style folder containing
+E-Sys* installs. When an INI supplies both L3/L4, the field is ignored and no resource.jar
+is needed. Added two tests (valid explicit dir and direct jar; invalid explicit path fails
+without fallback); the full suite is now 38 tests. Frozen GUI will be rechecked after the
+v1.4.0 build.

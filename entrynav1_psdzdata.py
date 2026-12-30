@@ -190,31 +190,46 @@ def _candidate_logo_sources(psdz_root, resource_jar=None):
     explicit = resource_jar or os.environ.get("SSH_EXPLOITER_RESOURCE_JAR")
     jars = []
     if explicit:
-        jars.append(pathlib.Path(explicit))
-    roots = []
-    for candidate in (pathlib.Path("C:/EC-APPS"), pathlib.Path(os.environ.get("ProgramFiles", "C:/Program Files")),
-                      pathlib.Path(os.environ.get("ProgramFiles(x86)", "C:/Program Files (x86)")),
-                      pathlib.Path(psdz_root).parent, pathlib.Path(psdz_root).parent.parent):
-        if candidate.is_dir() and candidate not in roots:
-            roots.append(candidate)
-    for root in roots:
-        try:
-            jars += list(root.glob("E-Sys*/lib/PsdZ/resource.jar"))
-            if root.name not in ("EC-APPS",):
-                jars += list(root.glob("*/lib/PsdZ/resource.jar"))
-                jars += list(root.glob("resource.jar"))
-        except OSError:
-            pass
+        p = pathlib.Path(explicit).expanduser()
+        if p.is_file():
+            jars.append(p)
+        elif p.is_dir():
+            for rel in ("lib/PsdZ/resource.jar", "resource.jar"):
+                q = p / rel
+                if q.is_file():
+                    jars.append(q)
+            try:
+                jars += list(p.glob("E-Sys*/lib/PsdZ/resource.jar"))
+                jars += list(p.glob("*/lib/PsdZ/resource.jar"))
+            except OSError:
+                pass
+        jars = list(dict.fromkeys(jars))
+    else:
+        roots = []
+        for candidate in (pathlib.Path("C:/EC-APPS"), pathlib.Path(os.environ.get("ProgramFiles", "C:/Program Files")),
+                          pathlib.Path(os.environ.get("ProgramFiles(x86)", "C:/Program Files (x86)")),
+                          pathlib.Path(psdz_root).parent, pathlib.Path(psdz_root).parent.parent):
+            if candidate.is_dir() and candidate not in roots:
+                roots.append(candidate)
+        for root in roots:
+            try:
+                jars += list(root.glob("E-Sys*/lib/PsdZ/resource.jar"))
+                if root.name not in ("EC-APPS",):
+                    jars += list(root.glob("*/lib/PsdZ/resource.jar"))
+                    jars += list(root.glob("resource.jar"))
+            except OSError:
+                pass
     for jar in dict.fromkeys(jars):
         if jar.is_file():
             x = _logos_from_resource_jar(jar)
             if x:
                 add("resource.jar: %s" % jar, x[0], x[1])
-    # also allow two loose files next to PSdZData or the app
-    for d in (pathlib.Path(psdz_root).parent, pathlib.Path(psdz_root), pathlib.Path(__file__).resolve().parent):
-        a = d / "bmw_logo.png"; b = d / "bmw_mini_logo.png"
-        if a.is_file() and b.is_file():
-            add("logos: %s" % d, a.read_bytes(), b.read_bytes())
+    if not explicit:
+        # also allow two loose files next to PSdZData or the app
+        for d in (pathlib.Path(psdz_root).parent, pathlib.Path(psdz_root), pathlib.Path(__file__).resolve().parent):
+            a = d / "bmw_logo.png"; b = d / "bmw_mini_logo.png"
+            if a.is_file() and b.is_file():
+                add("logos: %s" % d, a.read_bytes(), b.read_bytes())
     return seen
 
 
@@ -287,8 +302,12 @@ def derive_keys(psdz, btld, resource_jar=None, log=None):
     sec = psdz["security"]
     sources = _candidate_logo_sources(psdz["root"], resource_jar)
     if not sources:
+        explicit = resource_jar or os.environ.get("SSH_EXPLOITER_RESOURCE_JAR")
+        if explicit:
+            raise PszDataError("no resource.jar with bmw_logo.png/bmw_mini_logo.png found in "
+                               "the selected E-Sys location: %s" % explicit)
         raise PszDataError("no E-Sys resource.jar with bmw_logo.png/bmw_mini_logo.png found; "
-                           "set SSH_EXPLOITER_RESOURCE_JAR to your resource.jar")
+                           "select the E-Sys installation folder or set SSH_EXPLOITER_RESOURCE_JAR")
     last = None
     for label, logo_b, mini_b in sources:
         try:

@@ -7,11 +7,10 @@
 > patch/unlock. If the HU's BTLD or SWFL_00002465 versions do not match the selected PSdZData,
 > the tool refuses the patch. This tool is not a replacement for the I-Step / PSdZData update.
 
-**Windows downloads:** [GitHub Release v1.3.0](https://github.com/BimmerSLO/entrynav1/releases/tag/v1.3.0)
-— SSH Exploiter only (EXE, launcher, ZIP and SHA-256 checksums). v1.3.0 adds the opt-in
-**Restore coding afterwards (experimental)** checkbox; it builds on v1.2.0 (single app, optional
-INI key/password overrides, SWFL_00002465-only folder) and v1.1.0 (per-car F15A,
-compatibility reporting).
+**Windows downloads:** [GitHub Release v1.4.0](https://github.com/BimmerSLO/entrynav1/releases/tag/v1.4.0)
+— SSH Exploiter only (EXE, launcher, ZIP and SHA-256 checksums). v1.4.0 adds the optional
+**E-Sys installation folder** field for key derivation; it builds on v1.3.0 (experimental
+coding restore checkbox), v1.2.0 (single app, INI + SWFL-only modes) and v1.1.0.
 
 SSH-enable tooling for the first-generation BMW/MINI **EntryNav1** (`HU_ENTRYNAV`,
 ARMv7 Linux, software 130.026.001). The repository contains:
@@ -79,6 +78,9 @@ Two version-specific details:
    derived from full PSdZData (using E-Sys `resource.jar`) and the password is prompted.
    The INI can also override `gateway`, `tester_address`, timeouts, `f15a`, SSH hostkey and
    PuTTY tool paths; see [INI configuration](#ini-configuration).
+   **Optional: E-Sys installation folder** — if you are using full PSdZData without INI key
+   overrides, set this folder (Browse E-Sys…). Blank means auto-search. It is used only for
+   automatic L3/L4 key derivation and has no effect when the INI supplies the keys.
 3. **Connect & read HU** connects to the gateway (auto-discovered over UDP 6811 unless the
    INI supplies one) and reads VIN, IP,
    SSH state and the complete SVK inventory.
@@ -87,9 +89,11 @@ Two version-specific details:
 5. Without INI key overrides it **automatically derives both the L3 and L4 RSA keys** for the HU's BTLD from
    `security/sec_auth_l3.xml` / `sec_auth_l4.xml` + `sec_security.lic` +
    `sec_keyreference.xml` and the E-Sys logo passphrase. There are no key files to select.
-   The E-Sys `resource.jar` containing `bmw_logo.png` / `bmw_mini_logo.png` is searched
-   automatically under `C:\EC-APPS\E-Sys*\lib\PsdZ\resource.jar`. If yours is elsewhere, set
-   `SSH_EXPLOITER_RESOURCE_JAR` to the `resource.jar` path.
+   The E-Sys `resource.jar` containing `bmw_logo.png` / `bmw_mini_logo.png` is read from the
+   selected E-Sys install folder, or searched automatically under `C:\EC-APPS\E-Sys*\lib\PsdZ\resource.jar`
+   when the field is blank. An explicit selection replaces auto-search and must contain a
+   `lib\PsdZ\resource.jar`; a direct resource.jar path also works. `--esys` is the script
+   equivalent; `SSH_EXPLOITER_RESOURCE_JAR` can also override auto-search.
 6. Without an INI password, **the only text the user enters is the SSH root password.** It is checked against the
    root hash found in the selected stock EVFS: **DES crypt** (13-character hash) on the
    130_x builds; the older 010 build uses MD5-crypt and is handled as well. A wrong password
