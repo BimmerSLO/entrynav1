@@ -23,6 +23,11 @@ combination. It reads the root crypt hash from the stock EVFS and checks the pas
 `passlib` before enabling any patch/flash. It does not write key values or the password to
 logs or into the repository.
 
+If **Restore coding afterwards (experimental)** is selected, the coding blocks read from the
+HU are saved locally under `<work_dir>/coding_backups/`. Coding data is vehicle-specific and
+may contain configuration details; keep those JSON backups private and never commit or post
+them. They contain no password, but they are not redacted.
+
 For automation, the password is passed to the local PuTTY `plink.exe`/`pscp.exe` process via
 its `-pw` option, so it is visible to a local process-list viewer while a command runs. It is
 not written to a file by this tool. If that is a concern, run the tool on a single-user bench

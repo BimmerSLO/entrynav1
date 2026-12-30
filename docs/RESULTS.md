@@ -164,3 +164,20 @@ sections now correctly take precedence over paths as documented.
 
 Added tests for INI-key bypass, wrong-INI-password rejection, SWFL-only source, source
 autodetection, inline-key precedence, and the eval helper; the full suite passes (28 tests).
+
+## Experimental coding backup/restore (v1.3.0 work)
+
+Added `entrynav1_coding.py` and the **Restore coding afterwards (experimental)** checkbox
+(unchecked by default) to SSH Exploiter. When checked, the unlock flow reads coding blocks
+0x3000–0x3007 and the pre-commit 0x37FE timestamp in the Coding session after L3 auth,
+then stores a private JSON backup under `<work_dir>/coding_backups/`. After a successful
+unlock reboot and SSH verification, it writes the original blocks and original NCD signature
+back, commits with 31 01 0F 01, restores the timestamp, reads the blocks back, resets, and
+checks whether a CAFD SVK entry is present.
+
+The basic UDS coding sequence was verified earlier on this unit (TRACE write/revert), and its
+data format matches the CAFD coding content in the executed E-Sys coding TAL. Restoring the
+CAFD SVK entry after an EVFS flash remains **bench-unverified**; the GUI reports OK,
+unverified/no CAFD, or failed and E-Sys coding is still the fallback. Added six coding module
+tests plus two unlock-flow integration tests (capture-before-flash and restore-after-verify);
+the full suite is now 36 tests.

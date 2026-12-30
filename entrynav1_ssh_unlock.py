@@ -40,6 +40,12 @@ from entrynav1_evfs_patch import (
     build_patched_swfl,
     profile_for_stock,
 )
+from entrynav1_coding import (
+    CodingError,
+    capture_coding,
+    restore_coding,
+    save_coding_backup,
+)
 from entrynav1_uds import (
     HU,
     HsfzClient,
@@ -553,6 +559,10 @@ def cmd_unlock(args):
     gateway, client = connect_for(args)
     args.gateway = gateway
     password = None
+    coding_backup = None
+    coding_backup_path = None
+    wants_coding_restore = bool(getattr(args, "restore_coding", False))
+    args._coding_restore_status = None
     try:
         with client as c:
             info = preflight_client(c, args)
@@ -576,9 +586,15 @@ def cmd_unlock(args):
                 if input("confirm> ").strip() != "UNLOCK":
                     say("aborted")
                     return 2
+            if wants_coding_restore:
+                backup_btld = (info.get("btld_numbers") or [BTLD_EXPECTED])[0]
+                say("EXPERIMENTAL: reading HU coding blocks 0x3000..0x3007 before flash...")
+                coding_backup = capture_coding(c, args.l3_key, backup_btld, log=say)
+                coding_backup_path = save_coding_backup(coding_backup, args.work_dir)
+                say("coding backup saved: %s" % coding_backup_path)
             say("flashing patched EVFS over UDS...")
             run_flash(c, patched, args, profile)
-    except (ProtocolError, TimeoutError, OSError, EvfsPatchError) as exc:
+    except (ProtocolError, TimeoutError, OSError, EvfsPatchError, CodingError) as exc:
         say("STOP: %s" % exc)
         return 2
     except Exception as exc:
@@ -601,7 +617,45 @@ def cmd_unlock(args):
     ok = verify_after_reboot(ip2, args, password, profile, hostkey)
     say("FINAL: SSH %s at %s | state %s" % ("OK" if ok else "UNVERIFIED", ip2,
                                               "stock EVFS + stock debug_manager + switch"))
-    return 0 if ok else 5
+    if not ok:
+        return 5
+    if coding_backup is not None:
+        say("EXPERIMENTAL: restoring HU coding from %s..." % coding_backup_path)
+        args._coding_restore_status = "failed"
+        try:
+            with HsfzClient(gateway, timeout=args.timeout, pending_timeout=args.pending_timeout,
+                            tester=int(args.tester_address, 16)) as c:
+                restore_coding(c, args.l3_key, coding_backup["btld"], coding_backup, log=say,
+                               reset=True)
+            say("coding restore written and readback matched; waiting for reboot...")
+            ip3 = wait_normal_boot(gateway, int(args.tester_address, 16), args.reboot_timeout)
+            if not ip3:
+                args._coding_restore_status = "unverified"
+                say("CODING RESTORE UNVERIFIED: no normal boot after coding reset")
+            elif not verify_after_reboot(ip3, args, password, profile, hostkey):
+                args._coding_restore_status = "unverified"
+                say("CODING RESTORE UNVERIFIED: SSH check failed after coding reset")
+            else:
+                cafd_present = False
+                try:
+                    with HsfzClient(gateway, timeout=args.timeout,
+                                    pending_timeout=args.pending_timeout,
+                                    tester=int(args.tester_address, 16)) as c3:
+                        cafd_present = any(e[0] == 0x05 for e in read_svk(c3))
+                except Exception:
+                    pass
+                if cafd_present:
+                    args._coding_restore_status = "ok"
+                    say("CODING RESTORE OK: coding readback matched and CAFD entry is present after reboot")
+                else:
+                    args._coding_restore_status = "unverified_no_cafd"
+                    say("CODING RESTORE UNVERIFIED: coding blocks restored, but CAFD is not present "
+                        "in SVK; E-Sys coding may still be required")
+        except Exception as exc:
+            args._coding_restore_status = "failed: %s" % exc
+            say("CODING RESTORE FAILED: %s" % exc)
+            say("Coding backup is at: %s — use E-Sys to code the HU." % coding_backup_path)
+    return 0
 
 
 def cmd_root_window(args):
@@ -666,6 +720,9 @@ def add_ssh_args(p, need_flash=True):
     p.add_argument("--work-dir", type=pathlib.Path, default=pathlib.Path("work"))
     p.add_argument("--f15a", type=parse_f15a_arg, default=None,
                    help="optional 13-byte F15A fingerprint; omit or 'auto' to read this car's value from F101")
+    p.add_argument("--restore-coding", action="store_true",
+                   help="EXPERIMENTAL: back up coding blocks before flash and try to restore them "
+                        "after the unlock reboot (readback + CAFD check; E-Sys fallback may still be needed)")
     p.add_argument("--password-file", help="optional first line of a local file (not committed)")
     p.add_argument("--hostkey", help="optional pinned SSH SHA256 host-key fingerprint")
     p.add_argument("--plink", help="path to plink.exe")

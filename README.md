@@ -7,10 +7,11 @@
 > patch/unlock. If the HU's BTLD or SWFL_00002465 versions do not match the selected PSdZData,
 > the tool refuses the patch. This tool is not a replacement for the I-Step / PSdZData update.
 
-**Windows downloads:** [GitHub Release v1.2.0](https://github.com/BimmerSLO/entrynav1/releases/tag/v1.2.0)
-— SSH Exploiter only (EXE, launcher, ZIP and SHA-256 checksums). v1.2.0 removes the old Tk GUI
-and adds optional INI key/password overrides plus the SWFL_00002465-only source-folder mode.
-It builds on v1.1.0 (per-car F15A from F101 and compatibility reporting).
+**Windows downloads:** [GitHub Release v1.3.0](https://github.com/BimmerSLO/entrynav1/releases/tag/v1.3.0)
+— SSH Exploiter only (EXE, launcher, ZIP and SHA-256 checksums). v1.3.0 adds the opt-in
+**Restore coding afterwards (experimental)** checkbox; it builds on v1.2.0 (single app, optional
+INI key/password overrides, SWFL_00002465-only folder) and v1.1.0 (per-car F15A,
+compatibility reporting).
 
 SSH-enable tooling for the first-generation BMW/MINI **EntryNav1** (`HU_ENTRYNAV`,
 ARMv7 Linux, software 130.026.001). The repository contains:
@@ -95,6 +96,26 @@ Two version-specific details:
    aborts before any patch or flash.
 7. Only when versions match, L3+L4 keys are available and the password matches does the
    **Patch SWFL and unlock SSH…** button enable the existing full unlock procedure.
+
+### Experimental coding backup / restore
+
+The EVFS reflash can leave the HU without CAFD coding; previously an E‑Sys coding pass was
+needed afterwards. Tick **Restore coding afterwards (experimental)** before starting the
+unlock to let SSH Exploiter try to avoid that:
+
+- before the EVFS erase it reads coding blocks `0x3000–0x3007` and the pre-commit `0x37FE`
+  timestamp over UDS (Coding session + L3 auth) and saves a private JSON backup under
+  `<work_dir>\coding_backups\`;
+- after the unlock reboot is verified it writes the original blocks and original NCD signature
+  back, commits (`31 01 0F 01`), restores the saved timestamp, reads the blocks back, resets,
+  and checks whether the CAFD entry is present.
+
+The checkbox is **unchecked by default**. This restore path is **experimental**: the basic
+coding write sequence was verified on the bench, but recreating the CAFD SVK entry after an
+EVFS flash has not yet been confirmed there. The app reports whether the result was verified
+OK, unverified (no CAFD), or failed; if it is not OK, code the HU with E‑Sys as before.
+Backups contain car-specific coding data — keep them local/private. The same option exists
+in the core CLI as `--restore-coding`.
 
 Run from source:
 
@@ -260,6 +281,7 @@ The exact stock-switch test: `0x0486 % 0x269 == 0x21D` -> debug branch.
 |---|---|
 | `ssh_exploiter.py` | SSH Exploiter — the only GUI: PSdZData or SWFL-folder picker, optional INI overrides, HU/SVK read, password-gated patch/unlock. |
 | `entrynav1_psdzdata.py` | PSdZData/SWFL-folder scan, logo/session-key derivation of L3+L4, EVFS shadow hash + crypt verify. |
+| `entrynav1_coding.py` | Experimental UDS coding backup/restore (0x3000–0x3007, 0x37FE timestamp, readback check). |
 | `entrynav1_compat.py` | Sanitized JSON compatibility-report builder (SVK/F15A/support decision; no VIN or secrets). |
 | `entrynav1_ssh_unlock.py` | CLI + shared unlock/inspect core. |
 | `entrynav1_evfs_patch.py` | EVFS profile table and offline patched-SWFL builder (3 versions). |
