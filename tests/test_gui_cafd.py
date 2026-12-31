@@ -1,0 +1,83 @@
+import pathlib
+import sys
+import unittest
+from unittest import mock
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+import ssh_exploiter as gui  # noqa: E402
+
+
+class Var:
+    def __init__(self, value):
+        self.value = value
+
+    def get(self):
+        return self.value
+
+    def set(self, value):
+        self.value = value
+
+
+class GuiCafdTest(unittest.TestCase):
+    def make_app(self, cafd_available=None):
+        app = gui.ExploiterApp.__new__(gui.ExploiterApp)
+        app.cafd_available = cafd_available
+        app.cafd_warning_shown = False
+        app.restore_coding_var = Var(True)
+        app._log = mock.Mock()
+        return app
+
+    def test_svk_has_cafd(self):
+        self.assertTrue(gui.svk_has_cafd({"entries": [(0x05, 0x0DED, (3, 15, 41))]}))
+        self.assertFalse(gui.svk_has_cafd({"entries": [(0x08, 0x2465, (130, 26, 1))]}))
+        self.assertFalse(gui.svk_has_cafd({}))
+
+    def test_no_cafd_warns_unchecks_once_and_can_reenable(self):
+        app = self.make_app()
+        without_cafd = {"entries": [(0x08, 0x2465, (130, 26, 1))]}
+        with mock.patch.object(gui.messagebox, "showwarning") as warning:
+            app._apply_cafd_availability(without_cafd)
+            self.assertFalse(app.cafd_available)
+            self.assertFalse(app.restore_coding_var.get())
+            warning.assert_called_once()
+            self.assertIn("WARNING", app._log.call_args.args[0])
+            app._apply_cafd_availability(without_cafd)
+            self.assertEqual(warning.call_count, 1)
+
+        with_cafd = {"entries": [(0x05, 0x0DED, (3, 15, 41))]}
+        with mock.patch.object(gui.messagebox, "showwarning") as warning:
+            app._apply_cafd_availability(with_cafd)
+            self.assertTrue(app.cafd_available)
+            self.assertTrue(app.restore_coding_var.get())
+            warning.assert_not_called()
+
+    def test_cafd_present_keeps_default_checked(self):
+        app = self.make_app()
+        with_cafd = {"entries": [(0x05, 0x0DED, (3, 15, 41))]}
+        with mock.patch.object(gui.messagebox, "showwarning") as warning:
+            app._apply_cafd_availability(with_cafd)
+            self.assertTrue(app.restore_coding_var.get())
+            warning.assert_not_called()
+
+    def test_ssh_open_allows_continue_and_no_cafd_disables_checkbox(self):
+        app = self.make_app(cafd_available=False)
+        app.busy = False
+        app.scan = {"mode": "psdzdata"}
+        app.cfg = None
+        app.result = {"success": True, "match_error": None, "password_verified": False,
+                      "info": {"ssh_open": True}}
+        app.ready_var = Var("")
+        for name in ("ready_label", "unlock_btn", "connect_btn", "report_btn", "browse_btn",
+                     "restore_coding_chk", "swfl_btn", "esys_entry", "esys_btn", "scan_btn",
+                     "choose_ini_btn", "clear_ini_btn", "psdz_entry"):
+            setattr(app, name, mock.MagicMock())
+        app._update_ready()
+        self.assertIn("already open", app.ready_var.get())
+        app.unlock_btn.configure.assert_called_with(state="normal")
+        app.restore_coding_chk.configure.assert_called_with(state="disabled")
+
+
+if __name__ == "__main__":
+    unittest.main()

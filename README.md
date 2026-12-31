@@ -7,14 +7,13 @@
 > patch/unlock. If the HU's BTLD or SWFL_00002465 versions do not match the selected PSdZData,
 > the tool refuses the patch. This tool is not a replacement for the I-Step / PSdZData update.
 
-**Windows downloads:** [GitHub Release v1.7.0](https://github.com/BimmerSLO/entrynav1/releases/tag/v1.7.0)
-— SSH Exploiter only (EXE, launcher, ZIP and SHA-256 checksums). v1.7.0 adds the integrated
-unlock pipeline: automatic stock `SWFL_00002465` restore, optional post-restore CAFD coding,
-final `100A`/`100E` mode audit, and an exact initial-vs-final SVK comparison. It builds on
-v1.6.0 (fast direct-HU EVFS transfer, automatic energy-mode checking/clearing and UBIFS-safe
-root-window restore), v1.5.0 (two more EVFS profiles), v1.4.0 (E-Sys installation folder
-field), v1.3.0 (initial coding restore checkbox), v1.2.0 (single app, INI + SWFL-only modes)
-and v1.1.0.
+**Windows downloads:** [GitHub Release v1.7.1](https://github.com/BimmerSLO/entrynav1/releases/tag/v1.7.1)
+— SSH Exploiter only (EXE, launcher, ZIP and SHA-256 checksums). v1.7.1 makes the coding
+restore checkbox checked by default, warns and unchecks/disables it when no CAFD is found
+in the SVK, enables the SSH-open confirmation path in the GUI, and refreshes the preview
+image. It includes v1.7.0's integrated unlock pipeline: automatic stock `SWFL_00002465`
+restore, optional post-restore CAFD coding, final `100A`/`100E` mode audit, and an exact
+initial-vs-final SVK comparison. It builds on v1.6.0 and earlier releases.
 
 SSH-enable tooling for the first-generation BMW/MINI **EntryNav1** (`HU_ENTRYNAV`,
 ARMv7 Linux, software 130.026.001). The repository contains:
@@ -126,7 +125,10 @@ The main unlock runs this sequence and reports each stage in the log:
 1. Save the initial F101/SVK list, VIN, F15A and unit identity. The compatibility gate
    requires one supported `SWFL_00002465` and `BTLD_00001ABA`.
 2. Read and save the CAFD coding backup. This happens on every run before any flash.
-   Tick **Restore coding afterwards** to also write that backup back.
+   **Restore coding afterwards** is checked by default. If the SVK has no CAFD entry,
+   the GUI warns the user, unchecks the option, and disables it because coding restore is
+   not possible without CAFD. If a later read finds CAFD, the option is enabled and
+   checked again.
 3. Flash the patched EVFS, create the temporary root window, write the persistent debug
    switch and verify the SSH unlock.
 4. Automatically restore the original stock `SWFL_00002465` with the E-Sys-style
@@ -166,8 +168,10 @@ The backup is always read before the EVFS erase: coding blocks `0x3000–0x3007`
 pre-commit `0x37FE` timestamp over UDS (Coding session + L3 auth), saved as a private JSON
 file under `<work_dir>\coding_backups\`.
 
-The checkbox is **unchecked by default** and only controls whether that backup is written
-back. When ticked, the restore happens **after** the stock SWFL restore has completed:
+The checkbox is **checked by default** and only controls whether that backup is written
+back. If the connected SVK has no CAFD record, the app warns, unchecks, and disables it
+(and checks it again only after a later read finds CAFD). When ticked, the restore happens
+**after** the stock SWFL restore has completed:
 write the original blocks and NCD signature, commit (`31 01 0F 01`, requiring the `00`
 success byte seen from E-Sys), restore the timestamp, verify `37FE` and block readback,
 reset and verify. The final SVK comparison is the authority on whether CAFD came back.
