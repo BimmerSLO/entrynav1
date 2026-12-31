@@ -52,9 +52,13 @@ from entrynav1_uds import (
     ProtocolError,
     discover_gateways,
     enter_and_authenticate,
+    energy_mode_name,
+    ensure_normal_energy_mode,
     format_entry,
     parse_svk,
     parse_svk_fingerprint,
+    read_energy_mode,
+    restore_flash_mode,
     read_vin,
 )
 
@@ -190,6 +194,10 @@ def inspect_unit(client, gateway=None, local_ip=None):
     if info["ip"] and info["ip"] != "0.0.0.0":
         info["ssh_open"] = ssh_port(info["ip"])
     try:
+        info["energy_mode"] = read_energy_mode(client)
+    except Exception:
+        info["energy_mode"] = None
+    try:
         info["vin"] = read_vin(client)
     except Exception:
         pass
@@ -223,12 +231,20 @@ def preflight_client(client, args, require_supported=True):
     say("HU IP: %s" % info["ip"])
     if info["ip"] and info["ip"] != "0.0.0.0":
         say("SSH port 22: %s" % ("OPEN (already unlocked)" if info["ssh_open"] else "closed"))
+    if info.get("energy_mode") is None:
+        say("Energy-saving mode: not reported")
+    elif info["energy_mode"] == 0:
+        say("Energy-saving mode: 0 (normal)")
+    else:
+        say("Energy-saving mode: %d (%s) — clearing to normal" %
+            (info["energy_mode"], energy_mode_name(info["energy_mode"])))
+        info["energy_mode"] = ensure_normal_energy_mode(client, log=say)
     if require_supported and not info["supported"]:
         raise EvfsPatchError(info["support_message"])
     return info
 
 
-def flash_segment(client, addr, data, label):
+def flash_segment(client, addr, data, label, keepalive=False):
     say("FLASH %s addr=0x%08X len=%d" % (label, addr, len(data)))
     req = b"\x34\x00\x44" + addr.to_bytes(4, "big") + len(data).to_bytes(4, "big")
     r = must(client, req, b"\x74", "RequestDownload")
@@ -242,8 +258,14 @@ def flash_segment(client, addr, data, label):
     seq = 1
     off = 0
     blocks = 0
+    next_tp = time.monotonic() + 2.0 if keepalive else None
     t0 = time.time()
     while off < len(data):
+        if next_tp is not None and time.monotonic() >= next_tp:
+            # E-Sys sends TesterPresent (3E 80, to functional 0xDF) every ~2 s
+            # during its direct-HU TransferData stream.
+            client.send_tester_present()
+            next_tp = time.monotonic() + 2.0
         chunk = data[off:off + chunk_size]
         pdu = b"\x36" + bytes([seq]) + chunk
         client.request(HU, pdu, bytes([0x76, seq]))
@@ -257,7 +279,7 @@ def flash_segment(client, addr, data, label):
     say("  transferred %d blocks in %.1fs" % (blocks, time.time() - t0))
 
 
-def run_flash(client, image, args, profile, known_good=True):
+def run_flash(client, image, args, profile, known_good=True, keepalive=False):
     """Flash the three EVFS segments after session-02/L3 and the F15A record."""
     if not getattr(args, "f15a", None) or len(args.f15a) != 13:
         raise ProtocolError("F15A fingerprint is missing or not 13 bytes")
@@ -277,13 +299,14 @@ def run_flash(client, image, args, profile, known_good=True):
         enter_and_authenticate(client, args.l3_key, ns, prep_state, log=say)
         say("L3 programming auth OK")
         must(client, bytes.fromhex("22 2504"), bytes.fromhex("62 2504"), "read flash timing 1")
-        must(client, args.f15a, bytes.fromhex("6E F15A"), "F15A fingerprint")
+        must(client, bytes.fromhex("2E F15A") + args.f15a,
+             bytes.fromhex("6E F15A"), "F15A fingerprint")
         must(client, bytes.fromhex("22 2504"), bytes.fromhex("62 2504"), "read flash timing 2")
         must(client, bytes.fromhex("31 01 FF00 02 40 07 FF FE 00 06"),
              bytes.fromhex("71 01 FF00"), "EraseMemory EVFS")
-        flash_segment(client, 0x03500000, header, "header[8]")
-        flash_segment(client, 0x03500020, stream, "LZMA UBI stream")
-        flash_segment(client, 0x07FFFE00, desc, "SWE descriptor[396]")
+        flash_segment(client, 0x03500000, header, "header[8]", keepalive=keepalive)
+        flash_segment(client, 0x03500020, stream, "LZMA UBI stream", keepalive=keepalive)
+        flash_segment(client, 0x07FFFE00, desc, "SWE descriptor[396]", keepalive=keepalive)
         try:
             r = client.request(HU, bytes.fromhex(
                 "31 01 02 02 12 40 07 FF FE 00 00 00"), bytes.fromhex("71 01 02 02"))
@@ -295,6 +318,7 @@ def run_flash(client, image, args, profile, known_good=True):
                 say("WARNING: stock SWFL CheckMemory returned 0x%s, expected 00" % r[4:5].hex())
         except Exception as exc:
             say("CheckMemory result: %r" % exc)
+        restore_flash_mode(client, log=say)
         say("sending reset 11 01")
         try:
             client.request(HU, bytes.fromhex("11 01"), bytes.fromhex("51 01"))
@@ -302,11 +326,129 @@ def run_flash(client, image, args, profile, known_good=True):
             say("reset response (%s) - the link usually closes" % type(exc).__name__)
         return
     except Exception:
+        if prep_state.get("prep"):
+            restore_flash_mode(client, log=say)
         try:
             client.request(HU, bytes.fromhex("10 01"), bytes.fromhex("50 01"))
         except Exception:
             pass
         raise
+
+
+def wait_for_direct_hsfz(ip, timeout):
+    """Wait until the HU's own port 6801 accepts TCP connections."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            with socket.create_connection((ip, 6801), min(1.0, max(0.1, deadline - time.monotonic()))):
+                return True
+        except OSError:
+            time.sleep(1.0)
+    return False
+
+
+def activate_direct_hsfz(info, args, gateway_client, log=say):
+    """Open the HU's direct HSFZ listener using E-Sys's ActivateProgrammingMode step.
+
+    The gateway caps TransferData blocks at ~4 KiB. After 10 03 + RC_APM the
+    HU reboots into its programming mode and exposes port 6801 directly; this
+    listener accepts the ~64 KiB blocks E-Sys uses. Return a connected direct
+    client, or None (with the gateway reconnected) if activation is unavailable.
+    """
+    ip = info.get("ip")
+    if not ip or ip == "0.0.0.0":
+        return None
+    try:
+        gateway_client.request(HU, bytes.fromhex("10 03"), bytes.fromhex("50 03"))
+        response = gateway_client.request(HU, bytes.fromhex("31 01 10 0E"))
+        log("ActivateProgrammingMode for direct transfer: %s" % response.hex(" "))
+    except Exception as exc:
+        log("could not activate direct HU transfer (%s); using gateway" % exc)
+        try:
+            gateway_client.reopen()
+        except Exception:
+            pass
+        return None
+    try:
+        gateway_client.close()
+    except Exception:
+        pass
+    timeout = min(120.0, float(getattr(args, "window_timeout", 120.0)))
+    log("waiting for direct HU HSFZ listener at %s:6801..." % ip)
+    start = time.monotonic()
+    if not wait_for_direct_hsfz(ip, timeout):
+        log("direct HU listener did not open within %.0fs; reconnecting gateway" % timeout)
+        try:
+            gateway_client.reopen()
+        except Exception:
+            pass
+        return None
+    try:
+        direct = HsfzClient(ip, timeout=args.timeout, pending_timeout=args.pending_timeout,
+                            tester=int(args.tester_address, 16))
+        direct.open()
+    except Exception as exc:
+        log("direct HU connection failed (%s); reconnecting gateway" % exc)
+        try:
+            direct.close()
+        except Exception:
+            pass
+        try:
+            gateway_client.reopen()
+        except Exception:
+            pass
+        return None
+    log("direct HU HSFZ listener ready after %.1fs (larger UDS blocks)" %
+        (time.monotonic() - start))
+    return direct
+
+
+def finish_direct_transfer_after_reset(ip, args, log=say):
+    """E-Sys finalization after RC_APM-flash reset: RC_SDB, 30 s, RC_AAM.
+
+    Without these two post-reset routines the HU stays in the programming-mode
+    F186 state instead of booting the application/temporary SSH window.
+    """
+    timeout = min(120.0, float(getattr(args, "window_timeout", 120.0)))
+    time.sleep(5.0)
+    if not wait_for_direct_hsfz(ip, timeout):
+        raise ProtocolError("direct HU listener did not return after the flash reset")
+    with HsfzClient(ip, timeout=args.timeout, pending_timeout=args.pending_timeout,
+                    tester=int(args.tester_address, 16)) as direct:
+        try:
+            direct.request(HU, bytes.fromhex("22 25 04"))
+        except Exception:
+            pass
+        r = direct.request(HU, bytes.fromhex("31 01 10 10 01"))
+        log("post-reset SetDefaultBus (RC_SDB): %s" % r.hex(" "))
+    log("waiting 30s before ActivateApplicationMode (RC_AAM)")
+    time.sleep(30.0)
+    with HsfzClient(ip, timeout=args.timeout, pending_timeout=args.pending_timeout,
+                    tester=int(args.tester_address, 16)) as direct:
+        try:
+            direct.request(HU, bytes.fromhex("22 25 04"))
+        except Exception:
+            pass
+        try:
+            r = direct.request(HU, bytes.fromhex("31 01 10 0F"))
+            log("post-reset RC_AAM: %s" % r.hex(" "))
+        except (ProtocolError, TimeoutError, OSError) as exc:
+            log("post-reset RC_AAM closed the link (%s); the HU should now boot" %
+                type(exc).__name__)
+
+
+def run_flash_with_direct_transfer(info, args, gateway_client, image, profile, known_good=True):
+    """Flash via the HU listener (fast blocks), with the old gateway flow as fallback."""
+    ip = info.get("ip")
+    direct = activate_direct_hsfz(info, args, gateway_client) if ip and ip != "0.0.0.0" else None
+    if direct is None:
+        return run_flash(gateway_client, image, args, profile, known_good=known_good)
+    try:
+        result = run_flash(direct, image, args, profile, known_good=known_good, keepalive=True)
+    finally:
+        direct.close()
+    finish_direct_transfer_after_reset(ip, args)
+    return result
 
 
 def wait_for_ssh_window(gateway, tester, timeout, label="SSH window"):
@@ -402,53 +544,57 @@ def pscp_run(pscp, hostkey, password, args, timeout=90):
 
 
 def root_window_actions(ip, args, password, profile):
-    """Run on the just-booted patched EVFS: write switch, restore original bytes, verify."""
+    """Run on the just-booted patched EVFS: restore the original debug-manager page.
+
+    The patched UBIFS data node has a length that does not match the on-disk
+    index, so reading the full binary back over SSH causes a UBIFS I/O error.
+    Instead, upload the trusted original 4 KiB page saved from the stock SWFL
+    during the build and write only that page over page 2 of the file.
+    """
     say("root window at %s - connecting via SSH" % ip)
     hostkey = resolve_hostkey(ip, args)
     plink, pscp = ssh_env(args, ip, password, hostkey)
     dm_path = "/bin/" + profile["debug_manager"]
+    if not getattr(args, "work_dir", None):
+        raise RuntimeError("work_dir is required to restore the original debug-manager page")
+    page_path = debug_manager_page_path(args, profile)
+    if not page_path.exists():
+        raise RuntimeError("original debug-manager page is missing: %s (build the patch again)" %
+                           page_path)
+    page = page_path.read_bytes()
+    page_in_block = DEBUG_MANAGER_OFFSET % 4096
+    if (len(page) != 4096
+            or page[page_in_block:page_in_block + 8] != ORIGINAL_DEBUG_STUB):
+        raise RuntimeError("saved original debug-manager page is invalid: %s" % page_path)
+    page_md5 = hashlib.md5(page).hexdigest()
+    page_index = DEBUG_MANAGER_OFFSET // 4096
     with tempfile.TemporaryDirectory(prefix="entrynav1-root-") as td:
         td = pathlib.Path(td)
-        dm = td / "debug_mode_manager.patched"
-        say("  downloading current debug_mode_manager...")
-        r = pscp_run(pscp, hostkey, password, ["root@%s:%s" % (ip, dm_path), str(dm)])
-        if r.returncode != 0:
-            raise RuntimeError("pscp download failed: %s" % r.stderr.decode("utf-8", "replace")[-500:])
-        raw = bytearray(dm.read_bytes())
-        if (len(raw) != profile["debug_manager_size"]
-                or hashlib.md5(raw).hexdigest() != profile["patched_debug_manager_md5"]):
-            raise RuntimeError("unexpected debug_manager in root window (not the patched build)")
-        if raw[DEBUG_MANAGER_OFFSET:DEBUG_MANAGER_OFFSET + 8] != profile["patched_stub"]:
-            raise RuntimeError("patched debug stub not at expected offset")
-        raw[DEBUG_MANAGER_OFFSET:DEBUG_MANAGER_OFFSET + 8] = ORIGINAL_DEBUG_STUB
-        if hashlib.sha256(raw).hexdigest() != profile["original_debug_manager_sha256"]:
-            raise RuntimeError("local byte reverse did not produce the original manager")
-        orig = td / "debug_manager.orig"
-        orig.write_bytes(raw)
-        say("  uploading original debug manager to /tmp/dm.orig...")
-        r = pscp_run(pscp, hostkey, password, [str(orig), "root@%s:/tmp/dm.orig" % ip])
+        say("  uploading original debug_manager page %d from stock SWFL..." % page_index)
+        r = pscp_run(pscp, hostkey, password,
+                     [str(page_path), "root@%s:/tmp/dm.page2" % ip])
         if r.returncode != 0:
             raise RuntimeError("pscp upload failed: %s" % r.stderr.decode("utf-8", "replace")[-500:])
         script = td / "root_actions.sh"
         script.write_text(
             "echo ENTRYNAV1_ROOT_ID=$(id -u)\n"
-            "cur=$(md5sum %s | cut -d ' ' -f 1)\n"
-            "echo ENTRYNAV1_DM_BEFORE=$cur\n"
-            "[ \"$cur\" = \"%s\" ] || { echo ENTRYNAV1_ERROR_BAD_START_STATE; exit 11; }\n"
+            "page=$(md5sum /tmp/dm.page2 | cut -d ' ' -f 1)\n"
+            "echo ENTRYNAV1_PAGE_MD5=$page\n"
+            "[ \"$page\" = \"%s\" ] || { echo ENTRYNAV1_ERROR_BAD_PAGE; exit 10; }\n"
             "mkdir -p /var/opt/firewall\n"
             "printf '\\004\\206' > %s\n"
             "chmod 644 %s\n"
             "echo ENTRYNAV1_SWITCH_SIZE=$(wc -c < %s)\n"
             "echo -n ENTRYNAV1_SWITCH_HEX=; hexdump -C -n 2 %s\n"
-            "cat /tmp/dm.orig > %s\n"
+            "dd if=/tmp/dm.page2 of=%s bs=4096 seek=%d count=1 conv=notrunc 2>/dev/null\n"
             "sync\n"
             "new=$(md5sum %s | cut -d ' ' -f 1)\n"
             "echo ENTRYNAV1_DM_AFTER=$new\n"
             "[ \"$new\" = \"%s\" ] || { echo ENTRYNAV1_ERROR_RESTORE_MISMATCH; exit 12; }\n"
             "[ \"$(id -u)\" = 0 ] || exit 13\n"
             "echo ENTRYNAV1_ROOT_WINDOW_OK\n"
-            % (dm_path, profile["patched_debug_manager_md5"], SWITCH_PATH, SWITCH_PATH,
-               SWITCH_PATH, SWITCH_PATH, dm_path, dm_path,
+            % (page_md5, SWITCH_PATH, SWITCH_PATH,
+               SWITCH_PATH, SWITCH_PATH, dm_path, page_index, dm_path,
                profile["original_debug_manager_md5"]),
             encoding="ascii")
         r = plink_run(plink, hostkey, password, ip, script, 60)
@@ -461,7 +607,7 @@ def root_window_actions(ip, args, password, profile):
             raise RuntimeError("root window actions did not report success: %s" % err[-500:])
         if "04 86" not in out:
             raise RuntimeError("switch content was not 04 86")
-        say("switch + original debug manager installed; rebooting")
+        say("switch + original debug-manager page installed; rebooting")
         try:
             subprocess.run([plink, "-batch", "-hostkey", hostkey, "-pw", password,
                             "root@" + ip, "sync; /sbin/reboot"],
@@ -513,11 +659,16 @@ def wait_normal_boot(gateway, tester, seconds):
     return None
 
 
+def debug_manager_page_path(args, profile):
+    return pathlib.Path(args.work_dir) / (
+        "debug_manager_page2_%s.orig" % profile["original_debug_manager_md5"])
+
+
 def build_or_load_patched(args):
     stock = pathlib.Path(args.stock_swfl).read_bytes()
     say("building patched EVFS from stock SWFL...")
     profile = profile_for_stock(stock)
-    patched = build_patched_swfl(stock)
+    patched, original_page = build_patched_swfl(stock, return_original_page=True)
     say("  EVFS version: %s (%s)" % (profile["version"], profile["debug_manager"]))
     say("  stock SHA-256:   %s" % profile["stock_sha256"])
     say("  patched SHA-256: %s" % profile["patched_sha256"])
@@ -526,7 +677,10 @@ def build_or_load_patched(args):
         out.mkdir(parents=True, exist_ok=True)
         p = out / "swfl_00002465_patched.bin"
         p.write_bytes(patched)
-        say("  wrote", p)
+        say("  wrote %s" % p)
+        page = debug_manager_page_path(args, profile)
+        page.write_bytes(original_page)
+        say("  wrote %s" % page)
     return patched, profile
 
 
@@ -567,9 +721,11 @@ def cmd_unlock(args):
         with client as c:
             info = preflight_client(c, args)
             ip = info["ip"]
-            if info["ssh_open"]:
+            if info["ssh_open"] and not getattr(args, "force_reflash", False):
                 say("SSH is already open at %s; no changes needed." % ip)
                 return 0
+            if info["ssh_open"]:
+                say("SSH is already open at %s; --force-reflash set, continuing." % ip)
             if args.preflight:
                 return 0
             args.f15a = resolve_f15a(getattr(args, "f15a", None), info)
@@ -593,7 +749,7 @@ def cmd_unlock(args):
                 coding_backup_path = save_coding_backup(coding_backup, args.work_dir)
                 say("coding backup saved: %s" % coding_backup_path)
             say("flashing patched EVFS over UDS...")
-            run_flash(c, patched, args, profile)
+            run_flash_with_direct_transfer(info, args, c, patched, profile)
     except (ProtocolError, TimeoutError, OSError, EvfsPatchError, CodingError) as exc:
         say("STOP: %s" % exc)
         return 2
@@ -699,7 +855,7 @@ def cmd_restore(args):
         args.f15a = resolve_f15a(getattr(args, "f15a", None), info)
         if not args.yes and input("Type RESTORE to reflash the stock EVFS> ").strip() != "RESTORE":
             return 2
-        run_flash(c, stock, args, profile, known_good=False)
+        run_flash_with_direct_transfer(info, args, c, stock, profile, known_good=False)
     say("stock EVFS written; unit should return to normal field mode after reboot")
     return 0
 
@@ -724,6 +880,8 @@ def add_ssh_args(p, need_flash=True):
     p.add_argument("--restore-coding", action="store_true",
                    help="EXPERIMENTAL: back up coding blocks before flash and try to restore them "
                         "after the unlock reboot (readback + CAFD check; E-Sys fallback may still be needed)")
+    p.add_argument("--force-reflash", action="store_true",
+                   help="reflash even if SSH is already open (bench testing; normally skipped as unnecessary)")
     p.add_argument("--password-file", help="optional first line of a local file (not committed)")
     p.add_argument("--hostkey", help="optional pinned SSH SHA256 host-key fingerprint")
     p.add_argument("--plink", help="path to plink.exe")
@@ -743,13 +901,13 @@ def main(argv=None):
     b.add_argument("output", nargs="?", type=pathlib.Path, default=pathlib.Path("swfl_00002465_patched.bin"))
     b.set_defaults(func=cmd_build)
 
-    pf = sub.add_parser("preflight", help="read-only check of unit inventory and SSH state")
+    pf = sub.add_parser("preflight", help="check unit inventory, SSH state and energy-saving mode; clears a non-normal mode")
     add_network_args(pf); pf.set_defaults(func=cmd_preflight)
 
     u = sub.add_parser("unlock", help="full automated SSH unlock")
     add_network_args(u); add_ssh_args(u)
     u.add_argument("--yes", action="store_true", help="do not ask for confirmation")
-    u.add_argument("--preflight", action="store_true", help="stop after read-only preflight")
+    u.add_argument("--preflight", action="store_true", help="stop after preflight (also clears non-normal energy-saving mode)")
     u.set_defaults(func=cmd_unlock)
 
     rw = sub.add_parser("root-window", help="resume at the existing root SSH window")

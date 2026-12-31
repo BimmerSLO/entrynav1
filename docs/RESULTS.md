@@ -210,3 +210,83 @@ reports `known_profile_version` for each. They remain **offline-built/hash-verif
 neither has been flashed. Supported EVFS versions are now five (still only 130_026_001
 bench-verified). The standard 38-test suite passes; the builder check covers all five when
 pointed at an aggregated stock directory.
+
+## Transport / flash energy mode guard
+
+Checked the live HU's DID 100A: it returned 03 (flash mode) after a programming-session
+diagnostic attempt; the existing `restore_flash_mode()` helper set `31 01 0F 0C 00` and
+verified DID 100A = 00.
+
+Added `read_energy_mode` / `ensure_normal_energy_mode` in `entrynav1_uds.py`. The inventory
+now records `energy_mode`; GUI connect, CLI preflight and headless compatibility preflight
+clear any non-normal mode with readback and return to the default session. The flash flow now
+calls `restore_flash_mode()` before reset and on failure. The compatibility report includes
+the mode. Added five energy-mode/preflight tests (43 tests at that point; see the final
+count below).
+
+## Faster direct-HU transfer
+
+Measured the gateway flash path: RequestDownload gave a 4,085-byte maximum block, so
+30.2 MB required 7,403 TransferData frames and took 1,244.7 s (~20.7 min). E-Sys's capture
+showed it switched to the HU's own port 6801, negotiated a 65,525-byte maximum block
+(65,523-byte chunk), and transferred the same 30.2 MB in ~27.9 s.
+
+Bench-tested the enabling sequence: sending `10 03` then `31 01 10 0E` (RC_APM) via the
+gateway made port 6801 open (observed after ~19 s), and the normal
+`enter_and_authenticate()` procedure succeeded over that direct connection. After a reset
+in this mode the unit stays at F186=0 until E-Sys's `31 01 10 10 01` (RC_SDB), 30 s wait,
+and `31 01 10 0F` (RC_AAM) are sent; both steps were exercised on the bench and the unit
+returned to normal SSH boot with energy mode 00.
+
+Added gateway→RC_APM→direct path and post-reset RC_SDB/RC_AAM handling around the existing
+flash flow. A gateway fallback remains for systems where direct activation is unavailable.
+The failed CheckProgrammingDependencies/SVK restoration attempt was removed.
+
+First live fast attempt negotiated 65,525-byte blocks but the HU closed the direct connection
+after block 256 (16,773,888 bytes, 11.4 s). E-Sys's capture showed 52 `3E 80` TesterPresent
+requests to target 0xDF at ~2 s cadence during its direct connections. Added that keepalive
+to `flash_segment` for the direct path only. The reflash then completed 462 blocks / 30.2 MB
+in **28.5 s**, passed CheckMemory as expected (01), and the new RC_SDB -> 30 s -> RC_AAM
+finalization completed. The temporary SSH window appeared after 66.5 s.
+As before, the patched debug_manager cannot be downloaded (UBIFS node-length mismatch); the
+stock original was uploaded, switch 04 86 verified, the unit rebooted to normal SSH
+and energy mode is 00. SVK still lacks SWFL_00002465/CAFD (expected; no
+SVK fix kept). Added eight direct-transfer tests; full suite now 52 tests.
+
+## Safe original-page root-window restore
+
+Confirmed the causes of the root-window download failure: the patched debug-manager
+UBIFS data node is 2046 bytes while the UBIFS index expects the original 2043; the
+earlier successful manual root-window script uploaded a local original rather than
+reading the patched file back. No change was made to the patch builder's image bytes
+(patched SWFL SHA-256 remained a44b39fb...d82e7d5).
+
+Implemented the safe fallback: `build_patched_swfl(stock, return_original_page=True)`
+returns the original 4 KiB page, `build_or_load_patched` saves it per profile (verified
+page-2 bytes against the known extracted original), and `root_window_actions` uploads it
+with pscp and writes it at page 2 with `dd bs=4096 seek=2 count=1 conv=notrunc`. It
+verifies the full file MD5 equals the profile's original MD5 (4bf630de...ec398), writes
+switch 04 86, syncs, reboots, and the existing normal-boot verify runs.
+
+Live test via the test-only SVK-gate bypass: direct transfer 462 blocks in 28.7 s,
+post-reset RC_SDB/RC_AAM succeeded, temporary SSH window after 69.2 s, automatic
+root-window upload passed (ENTRYNAV1_ROOT_WINDOW_OK / DM_AFTER original MD5), final
+normal boot, FIS state 3 and UNLOCK_EXIT 0. No manual recovery was
+needed. Added builder-page and root-window restore tests; full suite now 53 tests.
+
+## E-Sys CAFD coding trace
+
+Read capture: E-Sys read F101, 37FE and DIDs 3000..3007 after the patch. The 1043 bytes
+returned by those DIDs match the supplied `CAFD_00000DED_003_015_041.ncd` S2 records
+byte-for-byte; its S-record checksums are valid.
+
+Write capture: E-Sys used 10 03 -> 10 41 -> 27 01 -> 22 2504 -> 27 02, wrote the same
+1043 bytes with 2E3000..2E3007, committed with 31010F01 (response 71010F0100), wrote
+37FE with the pre-read value, read 37FE back, read 2504, reset, and re-read F101.
+The written payload SHA-256 equals the earlier NCD payload
+6f41d989bfa4059b307e2a4a26ac305138b568ad872c134fdff1af3f9ba36eb6. F101 before and after
+coding both had 24 entries with CAFD present and SWFL_00002465 absent/placeholder, so
+CAFD was already present; NCD coding did not add the SVK CAFD record.
+
+Hardened restore_coding to require the commit's 00 status byte and to read 37FE back and
+compare it with the saved timestamp. Added a regression test; full suite now 54 tests.

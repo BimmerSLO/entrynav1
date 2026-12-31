@@ -307,6 +307,49 @@ def parse_hu_ip(response):
     return ".".join(str(b) for b in response[4:8])
 
 
+ENERGY_MODE_NAMES = {0: "normal", 1: "production", 2: "transport", 3: "flash"}
+
+
+def energy_mode_name(mode):
+    return ENERGY_MODE_NAMES.get(mode, "unknown")
+
+
+def read_energy_mode(client):
+    """Read DID 100A: 0 normal, 1 production, 2 transport mode, 3 flash mode."""
+    response = client.request(HU, bytes.fromhex("22 10 0A"), bytes.fromhex("62 10 0A"))
+    if len(response) < 4:
+        raise ProtocolError("short ENERGIESPARMODE response")
+    return response[3]
+
+
+def ensure_normal_energy_mode(client, log=print):
+    """Clear production/transport/flash mode to normal (0), with readback.
+
+    Takes the pre-routine session switch that E-Sys uses and returns the HU to
+    the default session afterward. A normal-mode HU is left untouched.
+    """
+    mode = read_energy_mode(client)
+    log("energy-saving mode: %d (%s)" % (mode, energy_mode_name(mode)))
+    if mode == 0:
+        return 0
+    log("  clearing energy-saving mode (%s) to normal" % energy_mode_name(mode))
+    try:
+        client.request(HU, bytes.fromhex("10 03"), bytes.fromhex("50 03"))
+        r = client.request(HU, bytes.fromhex("31 01 0F 0C 00"),
+                           bytes.fromhex("71 01 0F 0C"))
+        log("  ENERGIESPARMODE normal: %s" % r.hex(" "))
+        after = read_energy_mode(client)
+        if after != 0:
+            raise ProtocolError("energy-saving mode did not clear (still %d)" % after)
+        log("energy-saving mode now: 0 (normal)")
+    finally:
+        try:
+            client.request(HU, bytes.fromhex("10 01"), bytes.fromhex("50 01"))
+        except Exception:
+            pass
+    return after
+
+
 def read_vin(client):
     """Read the 17-character VIN with standard UDS DID F190; return None if unsupported."""
     try:
@@ -329,8 +372,16 @@ def identify_and_key(client, key_source, expect_btld=None, log=print):
     btld_num = btlds[0][1]
     btld_hex = "%08X" % btld_num
     log("  BTLD: %s" % format_entry(btlds[0]))
-    if expect_btld and expect_btld.upper().lstrip("0X") != btld_hex:
-        raise ProtocolError("BTLD does not match --expect-btld")
+    if expect_btld:
+        expected = expect_btld.upper()
+        if expected.startswith("0X"):
+            expected = expected[2:]
+        try:
+            expected_number = int(expected, 16)
+        except ValueError as exc:
+            raise ProtocolError("invalid --expect-btld: %s" % expect_btld) from exc
+        if "%08X" % expected_number != btld_hex:
+            raise ProtocolError("BTLD does not match --expect-btld")
     if isinstance(key_source, Mapping):
         key = load_l3_key(key_source)
         log("  L3 key: inline key mapping (%d-bit)" % key["L3_N"].bit_length())

@@ -7,6 +7,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import entrynav1_ssh_unlock as core  # noqa: E402
+import entrynav1_uds as uds  # noqa: E402
 
 
 def make_svk_response(entries, fingerprint=None):
@@ -34,6 +35,8 @@ class FakeHsfz:
             return bytes.fromhex("62 17 2A 00 00 00 00 00")
         if uds == bytes.fromhex("22 F1 90"):
             return b"\x62\xf1\x90" + b"0" + b"A" * 16
+        if uds == bytes.fromhex("22 10 0A"):
+            return bytes.fromhex("62 10 0A 00")
         raise AssertionError("unexpected request %s" % uds.hex())
 
 
@@ -54,6 +57,7 @@ class InventoryTest(unittest.TestCase):
         self.assertEqual(info["btld_numbers"], ["00001ABA"])
         self.assertEqual(len(info["entries"]), 5)
         self.assertIsNone(info["f15a"])
+        self.assertEqual(info["energy_mode"], 0)
 
     def test_f15a_fingerprint_is_read_from_f101(self):
         entries = [
@@ -71,6 +75,17 @@ class InventoryTest(unittest.TestCase):
         self.assertIsNone(info["profile"])
         self.assertIsNone(info["f15a"])
         self.assertIn("not in the supported", info["support_message"])
+
+    def test_expect_btld_accepts_zero_padded_btld(self):
+        entries = [(0x06, 0x1ABA, (130, 26, 1))]
+        key = {"L3_N": 1, "L3_D": 1, "L3_E": 1, "L3_MODLEN": 1}
+        btld_hex, returned_key = uds.identify_and_key(
+            FakeHsfz(entries), key, "00001ABA", log=lambda *a: None)
+        self.assertEqual(btld_hex, "00001ABA")
+        self.assertEqual(returned_key, key)
+        with self.assertRaises(uds.ProtocolError):
+            uds.identify_and_key(FakeHsfz(entries), key, "00001ABB",
+                                 log=lambda *a: None)
 
 
 class F15AResolutionTest(unittest.TestCase):

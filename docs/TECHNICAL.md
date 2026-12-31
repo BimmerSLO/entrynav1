@@ -139,3 +139,62 @@ for those ports found: EntryNav1 is not EntryNav2; it has no `libxsvideo.so.4` o
 different `PluginApp` constructor ABI, and lacks EntryNav2's ALPS Bluetooth stack. Wired AA
 would need a new display/input/audio backend; wired CarPlay has a separate EntryNav1
 research project but no working head-unit implementation yet.
+
+## Energy-saving / transport mode
+
+The `entrynav.prg` SGBD exposes the relevant jobs as:
+
+- `STATUS_ENERGIESPARMODE`: UDS `22 10 0A` (DID 100A): 0 normal, 1 production,
+  2 transport, 3 flash.
+- `ENERGIESPARMODE(MODE)`: UDS `31 01 0F 0C <MODE>`; use `00` for normal mode.
+
+SSH Exploiter reads DID 100A in its HU inventory. Connect/read and all CLI preflight paths
+check the mode; if it is non-zero they set normal mode with `31 01 0F 0C 00`, read DID 100A
+again to verify 00, and return to the default session. The flash flow calls the existing
+`restore_flash_mode()` helper before its reset (and best-effort on failure), so it does not
+leave flash mode set. On the bench, the mode was observed as 03 (flash) after a diagnostic
+programming-session attempt; after the clear, DID 100A returned 00.
+
+## Faster flash transfer: direct to the HU listener
+
+The ENET gateway's `RequestDownload` response gives `74 40 00 00 0F F5` (max block 4,085;
+our chunk 4,083), so the gateway path needs 7,403 TransferData calls for the 30.2 MB stream.
+E-Sys switches to the HU's own TCP 6801 listener and negotiates `74 40 00 00 FF F5` (max
+block 65,525; chunk 65,523), i.e. about 461 calls.
+
+The listener is not open after a normal boot. E-Sys first sends `10 03` then
+`31 01 10 0E` (RC_APM, ActivateProgrammingMode) through the gateway; the HU resets into
+programming mode and port 6801 opens. E-Sys then reads DID 172A for the HU IP and reconnects
+direct, after which the normal programming-session/L3 auth/flash sequence works. After its
+`11 01` reset E-Sys sends `31 01 10 10 01` (RC_SDB), waits 30 s, then `31 01 10 0F`
+(RC_AAM); that closes the programming-mode session so the application boots.
+
+SSH Exploiter now performs that sequence around the existing flash flow. `RC_APM` is only
+used to enable the direct listener; after reset the app performs the two post-reset
+routines so the normal SSH-window handling can continue. If activation or the listener
+does not become available, it falls back to the original gateway flash path.
+
+TesterPresent is required on the direct link: E-Sys sends `3E 80` to target `0xDF` about
+every 2 s throughout the direct transfer. Without it the HU dropped our connection after
+256 blocks (~16.8 MB, 11.4 s). With `flash_segment(..., keepalive=True)` sending it every
+2 s, the full 30.2 MB stream took **28.5 s / 462 blocks** (E-Sys took ~27.9 s). The
+gateway flash path is unchanged and does not enable this keepalive.
+
+## Root-window debug-manager restore without a readback
+
+The patched UBIFS data node at the debug-manager page has length 2046 while its UBIFS
+index still records the original length 2043. Reading the patched file back therefore
+fails with `ubifs_read_node: bad node length`, and the download-first root-window code
+could not obtain it. The source of the patched image is unchanged; this is a latent
+layout mismatch in `build_patched_swfl`.
+
+`build_patched_swfl(..., return_original_page=True)` now also returns the verified
+original 4 KiB page from the stock SWFL. `build_or_load_patched()` saves it as
+`debug_manager_page2_<original-md5>.orig`. `root_window_actions()` uploads that page to
+`/tmp/dm.page2`, verifies its MD5 on the unit, and runs
+`dd if=/tmp/dm.page2 of=/bin/debug_mode_manager-3.9.0 bs=4096 seek=2 count=1 conv=notrunc`.
+It then reads the full debug-manager MD5 and accepts only the profile's original
+`original_debug_manager_md5`, writes switch `04 86`, syncs and reboots. It no longer
+downloads the unreadable patched file. Bench validation: full flow reached
+`ENTRYNAV1_ROOT_WINDOW_OK`, `ENTRYNAV1_DM_AFTER=4bf630dede9ac52c48c01191f41ec398`,
+normal boot and `FINAL: SSH OK`.

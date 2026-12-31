@@ -192,8 +192,13 @@ def profile_for_patched(patched: bytes):
     raise EvfsPatchError("unrecognised patched SWFL SHA-256 %s" % digest)
 
 
-def build_patched_swfl(stock: bytes) -> bytes:
-    """Return the patched copy of a supported stock SWFL.  No files are written."""
+def build_patched_swfl(stock: bytes, return_original_page: bool = False):
+    """Return the patched copy of a supported stock SWFL.  No files are written.
+
+    With return_original_page=True return (patched, original_debug_page); the
+    latter is the trustable 4 KiB stock page that must be written back during
+    the root window (the patched UBIFS data-node length is not indexed safely).
+    """
     profile = profile_for_stock(stock)
     lzo = _import_lzo()
     if len(stock) != profile["stock_len"]:
@@ -232,6 +237,7 @@ def build_patched_swfl(stock: bytes) -> bytes:
     if len(block) != UBI_BLOCK_LEN or block[UBI_BLOCK_OFFSET:UBI_BLOCK_OFFSET + 8] != ORIGINAL_DEBUG_STUB:
         raise EvfsPatchError("the expected original debug_mode_manager prologue was not found")
 
+    original_page = bytes(block)
     new_block = bytearray(block)
     new_block[UBI_BLOCK_OFFSET:UBI_BLOCK_OFFSET + 8] = profile["patched_stub"]
     compressed = lzo.compress(bytes(new_block), 9, False)
@@ -271,6 +277,8 @@ def build_patched_swfl(stock: bytes) -> bytes:
             "rebuilt image round-trips but does not match the reference patched SHA-256 "
             "(got %s). Refusing to flash an unverified payload." % _sha256(result)
         )
+    if return_original_page:
+        return result, original_page
     return result
 
 

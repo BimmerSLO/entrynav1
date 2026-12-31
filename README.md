@@ -7,11 +7,12 @@
 > patch/unlock. If the HU's BTLD or SWFL_00002465 versions do not match the selected PSdZData,
 > the tool refuses the patch. This tool is not a replacement for the I-Step / PSdZData update.
 
-**Windows downloads:** [GitHub Release v1.5.0](https://github.com/BimmerSLO/entrynav1/releases/tag/v1.5.0)
-— SSH Exploiter only (EXE, launcher, ZIP and SHA-256 checksums). v1.5.0 adds two more
-SWFL_00002465 EVFS profiles (`130_008_003`, `130_009_004`) and builds on v1.4.0
-(E-Sys installation folder field), v1.3.0 (experimental coding restore checkbox),
-v1.2.0 (single app, INI + SWFL-only modes) and v1.1.0.
+**Windows downloads:** [GitHub Release v1.6.0](https://github.com/BimmerSLO/entrynav1/releases/tag/v1.6.0)
+— SSH Exploiter only (EXE, launcher, ZIP and SHA-256 checksums). v1.6.0 adds the faster
+direct-HU EVFS transfer (E-Sys-style large blocks), automatic energy-mode checking/clearing,
+and a UBIFS-safe root-window debug-manager restore. It builds on v1.5.0 (two more EVFS
+profiles), v1.4.0 (E-Sys installation folder field), v1.3.0 (experimental coding restore
+checkbox), v1.2.0 (single app, INI + SWFL-only modes) and v1.1.0.
 
 SSH-enable tooling for the first-generation BMW/MINI **EntryNav1** (`HU_ENTRYNAV`,
 ARMv7 Linux, software 130.026.001). The repository contains:
@@ -28,12 +29,14 @@ SSH Exploiter derives L3/L4 from the selected PSdZData at runtime by default. Op
 (in `.gitignore`, never committed) to bypass the PSdZData/E-Sys derivation and password
 prompt. It reads the root password hash from the stock EVFS.
 
-> **Status and risk.** The 130_026_001 profile and the full procedure were executed manually on
-> our bench unit on 2026-12-29. The 010_006_019, 130_008_003, 130_009_004 and 130_016_001 patches
-> are built offline and hash-verified but have **not been flashed on a unit**. The new CLI/GUI wrapper has not yet
-> been run end-to-end on a live HU (it was offline when this release was prepared). This is
-> not a supported BMW procedure. Use only on your own bench hardware, with a tested E‑Sys /
-> stock-SWFL recovery path and stable power.
+> **Status and risk.** The 130_026_001 profile and the CLI unlock flow were exercised on our
+> bench unit on 2026-12-29; the v1.6.0 fast-transfer and original-page root-window restore
+> were exercised on it on 2026-12-31 (the final bench validation used a test-only support-gate
+> bypass after earlier SVK experiments; the Tk GUI wrapper was not part of the live run).
+> The 010_006_019, 130_008_003, 130_009_004 and 130_016_001 patches are built offline and
+> hash-verified but have **not been flashed on a unit**. This is not a supported BMW
+> procedure. Use only on your own bench hardware, with a tested E‑Sys / stock-SWFL recovery
+> path and stable power.
 
 ## Supported EVFS versions
 
@@ -87,6 +90,10 @@ Two version-specific details:
 3. **Connect & read HU** connects to the gateway (auto-discovered over UDP 6811 unless the
    INI supplies one) and reads VIN, IP,
    SSH state and the complete SVK inventory.
+   It also reads **DID 100A — ENERGIESPARMODE** (0 normal, 1 production, 2 transport,
+   3 flash). If the result is non-zero, the app sends `31 01 0F 0C 00` to set normal mode,
+   reads DID 100A back to verify 00, and returns to the default session. The CLI preflight
+   paths do the same. The flash flow also restores flash mode before every reset.
 4. It compares the HU's **BTLD 00001ABA** and **SWFL_00002465** versions with the files in the
    selected PSdZData (including the stock SWFL SHA profile check).
 5. Without INI key overrides it **automatically derives both the L3 and L4 RSA keys** for the HU's BTLD from
@@ -104,6 +111,20 @@ Two version-specific details:
 7. Only when versions match, L3+L4 keys are available and the password matches does the
    **Patch SWFL and unlock SSH…** button enable the existing full unlock procedure.
 
+### Faster direct-HU transfer
+
+The gateway connection caps the UDS maximum block length at about 4 KiB. For the flash data
+phase, SSH Exploiter now follows E-Sys's route: it enters extended session on the gateway,
+sends `31 01 10 0E` (ActivateProgrammingMode), waits for the HU's own port 6801 to open, and
+connects there for the actual flash. That listener negotiates 65,525-byte blocks (65,523 data
+bytes); the 30.2 MB bench transfer completed in **28.5 s** (462 blocks) instead of ~20 minutes
+over the gateway. While transferring, the app also sends `3E 80` TesterPresent to functional
+address `0xDF` every two seconds, as E-Sys does; without it the HU dropped the direct
+connection after 256 blocks. After the flash reset the app sends `31 01 10 10 01` (RC_SDB), waits 30 s, then
+`31 01 10 0F` (RC_AAM), matching E-Sys and allowing the HU to leave the programming-mode
+F186 state and boot the app again. If the direct listener cannot be opened, the app falls
+back to the previous gateway flash flow.
+
 ### Experimental coding backup / restore
 
 The EVFS reflash can leave the HU without CAFD coding; previously an E‑Sys coding pass was
@@ -114,8 +135,9 @@ unlock to let SSH Exploiter try to avoid that:
   timestamp over UDS (Coding session + L3 auth) and saves a private JSON backup under
   `<work_dir>\coding_backups\`;
 - after the unlock reboot is verified it writes the original blocks and original NCD signature
-  back, commits (`31 01 0F 01`), restores the saved timestamp, reads the blocks back, resets,
-  and checks whether the CAFD entry is present.
+  back, commits (`31 01 0F 01`, requiring the `00` success byte seen from E-Sys), restores the
+  saved timestamp, verifies the `37FE` readback, reads the blocks back, resets, and checks
+  whether the CAFD entry is present.
 
 The checkbox is **unchecked by default**. This restore path is **experimental**: the basic
 coding write sequence was verified on the bench, but recreating the CAFD SVK entry after an
@@ -123,6 +145,11 @@ EVFS flash has not yet been confirmed there. The app reports whether the result 
 OK, unverified (no CAFD), or failed; if it is not OK, code the HU with E‑Sys as before.
 Backups contain car-specific coding data — keep them local/private. The same option exists
 in the core CLI as `--restore-coding`.
+
+The E-Sys CAFD-coding trace we captured uses exactly the same session/auth, eight block
+writes, commit, `37FE` write/readback and reset order. In that trace CAFD was already in
+F101 before coding and was still present afterwards, so it is not evidence that this
+sequence recreates a missing CAFD entry.
 
 Run from source:
 
@@ -163,9 +190,10 @@ python ssh_exploiter.py --self-test --psdzdata C:\Data\psdzdata
 
 The app deliberately refuses unknown BTLD/EVFS versions. After **Connect & read HU** succeeds,
 **Save compatibility report…** is enabled even when the unit is unsupported. It writes a
-read-only JSON report with the full SVK inventory (including HWEL, BTLD and SWFL versions),
+JSON report with the full SVK inventory (including HWEL, BTLD and SWFL versions),
 F101 F15A, PSdZData version lists and the support decision/errors. It omits the VIN, L3/L4
-key values, root crypt hash, password and IP addresses.
+key values, root crypt hash, password and IP addresses. The report includes the observed
+energy-saving mode after the preflight check/clear.
 
 The same sanitized report can be generated without the GUI, without asking for a password:
 
@@ -175,8 +203,10 @@ python ssh_exploiter.py --compat-report .\entrynav1-compat.json --psdzdata C:\Da
 #   --gateway 169.254.96.86
 ```
 
-`--compat-report` only reads the HU and exits; it never enters a flash session or asks for
-the root password. This is useful for collecting evidence from other EntryNav1 units.
+`--compat-report` checks the HU and exits; it never enters a flash session, after a normal
+energy mode has been verified. Like the GUI preflight, if DID `100A` is non-zero it sets
+normal mode first (`31 01 0F 0C 00`). It writes no coding data or firmware and asks for no
+password. This is useful for collecting evidence from other EntryNav1 units.
 
 Please attach that JSON to a GitHub issue if you have another EntryNav1 hardware/software
 revision. The report is the evidence needed to add and test support safely. See
@@ -234,7 +264,7 @@ python entrynav1_ssh_unlock.py build `
     C:\Data\psdzdata\swe\swfl\swfl_00002465.bin.130_026_001 `
     .\swfl_00002465_patched.bin
 
-# read-only preflight (shows VIN, SVK, EVFS version, patchability, SSH state)
+# preflight (shows VIN, SVK, EVFS version, patchability, SSH state; clears non-normal energy mode)
 python entrynav1_ssh_unlock.py preflight --gateway 169.254.96.86
 
 # full unlock; it builds automatically from the supplied stock SWFL
@@ -273,8 +303,9 @@ environment variable those tests are skipped; INI and inventory parser tests sti
 2. Flash the patched EVFS over UDS (session 02 + L3 SecurityAccess + F15A + erase +
    three RequestDownload segments + CheckMemory + reset). CheckMemory returns `01` for the
    patched image by design (stock SWE descriptor).
-3. Catch the brief root SSH window. Download the patched debug manager, reverse its 8 bytes,
-   verify its original SHA-256, upload it and restore `/bin/debug_mode_manager-*` in place.
+3. Catch the brief root SSH window. Upload the original 4 KiB debug-manager page saved from
+   the stock SWFL during the build, write it at page 2 with
+   `dd ... bs=4096 seek=2 conv=notrunc`, then verify the restored file's original MD5.
 4. Write `/var/opt/firewall/switch` = two bytes `04 86` (valid debug value; mode 0644) into
    the separate `/var` ext4 partition.
 5. Reboot. Stock EVFS + stock debug manager read the switch, choose debug mode, start

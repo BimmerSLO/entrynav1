@@ -8,6 +8,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from entrynav1_evfs_patch import (  # noqa: E402
+    DEBUG_MANAGER_OFFSET,
     EVFS_VERSIONS,
     ORIGINAL_DEBUG_STUB,
     build_patched_swfl,
@@ -42,9 +43,13 @@ class EvfsBuilderTest(unittest.TestCase):
                 version = path.name.rsplit(".", 1)[-1]
                 if version not in EVFS_VERSIONS:
                     continue
-                patched = build_patched_swfl(stock)
+                patched, original_page = build_patched_swfl(stock, return_original_page=True)
                 self.assertEqual(hashlib.sha256(patched).hexdigest(),
                                  EVFS_VERSIONS[version]["patched_sha256"])
+                self.assertEqual(len(original_page), 4096)
+                page_offset = DEBUG_MANAGER_OFFSET % 4096
+                self.assertEqual(original_page[page_offset:page_offset + 8],
+                                 ORIGINAL_DEBUG_STUB)
 
 
 if __name__ == "__main__":

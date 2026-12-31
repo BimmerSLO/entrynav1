@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from entrynav1_uds import SVK_TYPES
+from entrynav1_uds import SVK_TYPES, energy_mode_name
 
 REPORT_SCHEMA = "ssh_exploiter.compat.v1"
 
@@ -60,6 +60,9 @@ def build_compat_report(result, scan, *, generated_at=None, app_version="unrelea
         "unit": {
             "vin_available": bool(info.get("vin")),
             "ssh_open": bool(info.get("ssh_open")),
+            "energy_mode": info.get("energy_mode"),
+            "energy_mode_name": (energy_mode_name(info["energy_mode"])
+                                 if info.get("energy_mode") is not None else None),
             "f15a_hex": f15a_hex,
             "svk_entry_count": len(entries),
             "svk": entries,

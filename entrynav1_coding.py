@@ -7,11 +7,13 @@ The tested bench coding write sequence is:
 
   10 03 -> 10 41 -> 27 01 -> 27 02
   22 30 00..07 -> save backup + pre-commit timestamp 22 37FE
-  2E 30 00..07 -> 31 01 0F 01 -> 2E 37FE <saved> -> 11 01 reset
+  2E 30 00..07 -> 31 01 0F 01 (status 00) -> 2E 37FE <saved> -> 22 37FE check
+  -> 22 30 00..07 readback -> 11 01 reset
 
-Whether restoring these blocks after an EVFS reflash recreates the CAFD SVK
-entry has NOT yet been verified on hardware; the option calling this path is
-marked experimental in the GUI.
+The sequence, commit status and 37FE readback match the captured E-Sys CAFD
+coding write. Whether restoring these blocks after an EVFS reflash recreates
+the CAFD SVK entry has NOT yet been verified on hardware (in the reference
+trace CAFD was already present before coding); the option is experimental.
 """
 from __future__ import annotations
 
@@ -150,11 +152,19 @@ def restore_coding(client, l3_key, btld_hex, backup, *, log=print, reset=True):
     _enter_coding_session(client, l3_key, btld_hex, log)
     _write_groups(client, groups, log)
     log("commit coding: 31 01 0F 01")
-    client.request(HU, bytes.fromhex("31 01 0F 01"), bytes.fromhex("71 01 0F 01"))
+    resp = client.request(HU, bytes.fromhex("31 01 0F 01"), bytes.fromhex("71 01 0F 01"))
+    if len(resp) < 5 or resp[4] != 0:
+        raise CodingError("coding commit failed: %s" % resp.hex(" "))
     if timestamp is not None:
         # E-Sys writes the pre-commit 37FE value back after commit, then reads it.
         client.request(HU, bytes.fromhex("2E 37 FE") + timestamp, bytes.fromhex("6E 37 FE"))
         log("  restored coding timestamp 0x37FE: %s" % timestamp.hex(" "))
+        got = bytes(client.request(HU, bytes.fromhex("22 37 FE"),
+                                   bytes.fromhex("62 37 FE"))[3:])
+        if got != timestamp:
+            raise CodingError("coding timestamp readback mismatch: %s != %s" %
+                              (got.hex(" "), timestamp.hex(" ")))
+        log("  coding timestamp 0x37FE readback matches")
     back = _read_groups(client, lambda *_: None)
     if back != groups:
         raise CodingError("coding readback does not match the backup")

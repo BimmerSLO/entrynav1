@@ -36,7 +36,7 @@ class FakeUds:
                 self.groups[did] = bytes(req[3:])
             return b"\x6e" + req[1:3]
         if req == b"\x31\x01\x0f\x01":
-            return b"\x71\x01\x0f\x01"
+            return b"\x71\x01\x0f\x01\x00"
         if req in (b"\x11\x01", b"\x10\x01"):
             return bytes([req[0] + 0x40]) + req[1:]
         raise AssertionError("unexpected request %s" % req.hex())
@@ -89,7 +89,39 @@ class CodingTest(unittest.TestCase):
         self.assertEqual(c.groups, sample_groups())
         self.assertEqual(c.stamp, b"\x01\x02\x03\x04")
         self.assertIn(b"\x31\x01\x0f\x01", c.requests)
+        self.assertIn(b"\x22\x37\xfe", c.requests)
         self.assertEqual(c.requests[-1], b"\x11\x01")
+
+    def test_restore_rejects_bad_commit_status_and_timestamp_mismatch(self):
+        payload = coding.encode_coding_backup(sample_groups(), b"\x01\x02\x03\x04", "00001ABA")
+        c = FakeUds()
+        original_request = c.request
+
+        def bad_commit(target, req, expected=None):
+            if req == b"\x31\x01\x0f\x01":
+                return b"\x71\x01\x0f\x01\x01"
+            return original_request(target, req, expected)
+
+        c.request = bad_commit
+        with mock.patch.object(coding, "_enter_coding_session"):
+            with self.assertRaises(coding.CodingError):
+                coding.restore_coding(c, b"dummy", "00001ABA", payload,
+                                      log=lambda *a: None, reset=False)
+
+        c = FakeUds(stamp=b"\xAA\xBB\xCC\xDD")
+        original_request = c.request
+
+        def bad_stamp(target, req, expected=None):
+            resp = original_request(target, req, expected)
+            if req == b"\x22\x37\xfe":
+                return resp[:-1] + b"\x00"
+            return resp
+
+        c.request = bad_stamp
+        with mock.patch.object(coding, "_enter_coding_session"):
+            with self.assertRaises(coding.CodingError):
+                coding.restore_coding(c, b"dummy", "00001ABA", payload,
+                                      log=lambda *a: None, reset=False)
 
     def test_restore_rejects_wrong_btld_and_readback_mismatch(self):
         payload = coding.encode_coding_backup(sample_groups(), None, "00001ABA")
