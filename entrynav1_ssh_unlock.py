@@ -19,6 +19,7 @@ SSH host private keys.  Supply your own paths and enter the root password.
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import getpass
 import hashlib
 import os
@@ -53,6 +54,7 @@ from entrynav1_uds import (
     discover_gateways,
     enter_and_authenticate,
     energy_mode_name,
+    ensure_all_modes_normal,
     ensure_normal_energy_mode,
     format_entry,
     parse_svk,
@@ -122,6 +124,33 @@ def read_hu_ip(client):
 
 def read_svk(client):
     return read_f101(client)[0]
+
+
+def svk_missing_recommendations(missing_entries, extra_entries=()):
+    """Return concrete user-facing repair recommendations for an SVK mismatch."""
+    missing = list(missing_entries)
+    extra = list(extra_entries)
+    swfl = [format_entry(e) for e in missing if e[0] == 0x08]
+    cafd = [format_entry(e) for e in missing if e[0] == 0x05]
+    other = [format_entry(e) for e in missing if e[0] not in (0x05, 0x08)]
+    recommendations = []
+    if swfl:
+        recommendations.append(
+            "SWFL missing: flash the HU (E-Sys flash or a stock SWFL flash) to restore: %s."
+            % ", ".join(swfl))
+    if cafd:
+        recommendations.append(
+            "CAFD missing: restore/code CAFD with E-Sys CAFD coding, or rerun this pipeline "
+            "with 'Restore coding afterwards' selected: %s." % ", ".join(cafd))
+    if other:
+        recommendations.append(
+            "Other SVK entries are missing: perform a full E-Sys flash to restore: %s."
+            % ", ".join(other))
+    if extra:
+        recommendations.append(
+            "Unexpected extra SVK entries remain: use E-Sys flash/coding to reconcile: %s."
+            % ", ".join(format_entry(e) for e in extra))
+    return recommendations
 
 
 def read_f101(client):
@@ -307,6 +336,7 @@ def run_flash(client, image, args, profile, known_good=True, keepalive=False):
         flash_segment(client, 0x03500000, header, "header[8]", keepalive=keepalive)
         flash_segment(client, 0x03500020, stream, "LZMA UBI stream", keepalive=keepalive)
         flash_segment(client, 0x07FFFE00, desc, "SWE descriptor[396]", keepalive=keepalive)
+        checkmemory_ok = False
         try:
             r = client.request(HU, bytes.fromhex(
                 "31 01 02 02 12 40 07 FF FE 00 00 00"), bytes.fromhex("71 01 02 02"))
@@ -314,10 +344,32 @@ def run_flash(client, image, args, profile, known_good=True, keepalive=False):
             if known_good:
                 say("CheckMemory status after temporary patch: 0x%s (01 expected: SWE descriptor kept stock)"
                     % r[4:5].hex())
-            elif r[4:5] != b"\x00":
-                say("WARNING: stock SWFL CheckMemory returned 0x%s, expected 00" % r[4:5].hex())
+            else:
+                checkmemory_ok = r[4:5] == b"\x00"
+                if not checkmemory_ok:
+                    say("WARNING: stock SWFL CheckMemory returned 0x%s, expected 00" % r[4:5].hex())
         except Exception as exc:
             say("CheckMemory result: %r" % exc)
+        if not known_good and checkmemory_ok:
+            # E-Sys single-SWFL stock flash only: after a successful CheckMemory
+            # it sends CheckProgrammingDependencies, writes the VIN to F190,
+            # reads 2504 and resets.  Do not add this to the patched-EVFS path.
+            r = client.request(HU, bytes.fromhex("31 01 FF 01"),
+                               bytes.fromhex("71 01 FF 01"))
+            say("CheckProgrammingDependencies response: %s" % r.hex(" "))
+            if len(r) < 5 or r[4] != 0x01:
+                raise ProtocolError("stock CheckProgrammingDependencies did not report success: %s" %
+                                    r.hex(" "))
+            vin = getattr(args, "vin", None)
+            if vin:
+                if len(vin) != 17 or not vin.isascii():
+                    raise ProtocolError("stock finalization has an invalid VIN")
+                must(client, bytes.fromhex("2E F1 90") + vin.encode("ascii"),
+                     bytes.fromhex("6E F1 90"), "VIN write F190")
+            else:
+                say("WARNING: no VIN available for the stock finalization F190 write")
+            must(client, bytes.fromhex("22 2504"), bytes.fromhex("62 2504"),
+                 "read flash timing 3")
         restore_flash_mode(client, log=say)
         say("sending reset 11 01")
         try:
@@ -709,26 +761,59 @@ def connect_for(args):
                           tester=int(args.tester_address, 16))
 
 
+def confirm_continue_when_ssh_open(args, ip):
+    """Notify that SSH is already open and ask whether to run the pipeline anyway."""
+    say("NOTICE: SSH is already open at %s." % ip)
+    if getattr(args, "force_reflash", False):
+        say("Continuing anyway because --force-reflash was supplied.")
+        return True
+    prompt = (
+        "SSH is already open at %s.\n\n"
+        "Do you want to continue anyway?\n"
+        "Continuing will erase and reflash the EVFS again and run the full pipeline." % ip)
+    callback = getattr(args, "confirm_ssh_open", None)
+    if callback is not None:
+        proceed = bool(callback(prompt))
+    elif getattr(args, "yes", False):
+        say("Continuing anyway because --yes was supplied.")
+        proceed = True
+    else:
+        try:
+            answer = input("SSH is already open. Continue anyway? [y/N] ")
+        except EOFError:
+            answer = ""
+        proceed = answer.strip().lower() in ("y", "yes")
+    if proceed:
+        say("Continuing anyway (confirmation received).")
+    return proceed
+
+
 def cmd_unlock(args):
     gateway, client = connect_for(args)
     args.gateway = gateway
     password = None
     coding_backup = None
     coding_backup_path = None
+    initial_entries = []
     wants_coding_restore = bool(getattr(args, "restore_coding", False))
     args._coding_restore_status = None
+    args._pipeline_status = "failed"
+    args._pipeline_missing = []
+    args._pipeline_extra = []
+    args._pipeline_recommendations = []
     try:
         with client as c:
             info = preflight_client(c, args)
+            initial_entries = list(info.get("entries", []))
             ip = info["ip"]
-            if info["ssh_open"] and not getattr(args, "force_reflash", False):
-                say("SSH is already open at %s; no changes needed." % ip)
-                return 0
-            if info["ssh_open"]:
-                say("SSH is already open at %s; --force-reflash set, continuing." % ip)
             if args.preflight:
                 return 0
+            if info["ssh_open"] and not confirm_continue_when_ssh_open(args, ip):
+                args._pipeline_status = "ssh_open_declined"
+                say("Aborted: no changes were made.")
+                return 0
             args.f15a = resolve_f15a(getattr(args, "f15a", None), info)
+            args.vin = info.get("vin")
             password = find_password(args)
             patched, profile = build_or_load_patched(args)
             if profile["version"] != info["evfs_version"]:
@@ -742,12 +827,13 @@ def cmd_unlock(args):
                 if input("confirm> ").strip() != "UNLOCK":
                     say("aborted")
                     return 2
-            if wants_coding_restore:
-                backup_btld = (info.get("btld_numbers") or [BTLD_EXPECTED])[0]
-                say("EXPERIMENTAL: reading HU coding blocks 0x3000..0x3007 before flash...")
-                coding_backup = capture_coding(c, args.l3_key, backup_btld, log=say)
-                coding_backup_path = save_coding_backup(coding_backup, args.work_dir)
-                say("coding backup saved: %s" % coding_backup_path)
+            backup_btld = (info.get("btld_numbers") or [BTLD_EXPECTED])[0]
+            say("reading HU coding blocks 0x3000..0x3007 before flash...")
+            coding_backup = capture_coding(c, args.l3_key, backup_btld, log=say)
+            coding_backup_path = save_coding_backup(coding_backup, args.work_dir)
+            say("coding backup saved: %s" % coding_backup_path)
+            if not wants_coding_restore:
+                say("coding restore option is off; the backup will not be written back")
             say("flashing patched EVFS over UDS...")
             run_flash_with_direct_transfer(info, args, c, patched, profile)
     except (ProtocolError, TimeoutError, OSError, EvfsPatchError, CodingError) as exc:
@@ -775,8 +861,33 @@ def cmd_unlock(args):
                                               "stock EVFS + stock debug_manager + switch"))
     if not ok:
         return 5
-    if coding_backup is not None:
-        say("EXPERIMENTAL: restoring HU coding from %s..." % coding_backup_path)
+
+    say("STAGE: restore stock SWFL_00002465 over UDS...")
+    try:
+        stock = pathlib.Path(args.stock_swfl).read_bytes()
+        stock_info = dict(info)
+        stock_info["ip"] = ip2
+        with HsfzClient(gateway, timeout=args.timeout, pending_timeout=args.pending_timeout,
+                        tester=int(args.tester_address, 16)) as cs:
+            run_flash_with_direct_transfer(stock_info, args, cs, stock, profile,
+                                           known_good=False)
+        ip3 = wait_normal_boot(gateway, int(args.tester_address, 16), args.reboot_timeout)
+        if not ip3:
+            args._pipeline_status = "stock_restore_unverified"
+            say("STOCK RESTORE UNVERIFIED: no normal boot after the stock SWFL flash")
+            return 6
+        if not verify_after_reboot(ip3, args, password, profile, hostkey):
+            args._pipeline_status = "stock_restore_unverified"
+            say("STOCK RESTORE UNVERIFIED: SSH/debug-manager verification failed")
+            return 6
+    except Exception as exc:
+        args._pipeline_status = "stock_restore_failed"
+        say("STOCK RESTORE FAILED: %s" % exc)
+        return 6
+    say("STOCK RESTORE OK: stock SWFL_00002465 is back; SSH OK at %s" % ip3)
+
+    if wants_coding_restore and coding_backup is not None:
+        say("STAGE: restoring HU coding from %s..." % coding_backup_path)
         args._coding_restore_status = "failed"
         try:
             with HsfzClient(gateway, timeout=args.timeout, pending_timeout=args.pending_timeout,
@@ -792,26 +903,74 @@ def cmd_unlock(args):
                 args._coding_restore_status = "unverified"
                 say("CODING RESTORE UNVERIFIED: SSH check failed after coding reset")
             else:
-                cafd_present = False
-                try:
-                    with HsfzClient(gateway, timeout=args.timeout,
-                                    pending_timeout=args.pending_timeout,
-                                    tester=int(args.tester_address, 16)) as c3:
-                        cafd_present = any(e[0] == 0x05 for e in read_svk(c3))
-                except Exception:
-                    pass
-                if cafd_present:
-                    args._coding_restore_status = "ok"
-                    say("CODING RESTORE OK: coding readback matched and CAFD entry is present after reboot")
-                else:
-                    args._coding_restore_status = "unverified_no_cafd"
-                    say("CODING RESTORE UNVERIFIED: coding blocks restored, but CAFD is not present "
-                        "in SVK; E-Sys coding may still be required")
+                args._coding_restore_status = "ok"
+                say("CODING RESTORE OK: coding readback matched after reboot")
         except Exception as exc:
             args._coding_restore_status = "failed: %s" % exc
             say("CODING RESTORE FAILED: %s" % exc)
             say("Coding backup is at: %s — use E-Sys to code the HU." % coding_backup_path)
-    return 0
+    elif wants_coding_restore:
+        args._coding_restore_status = "failed: coding backup missing"
+        say("CODING RESTORE FAILED: coding backup is missing")
+    else:
+        args._coding_restore_status = "skipped"
+        say("CODING RESTORE SKIPPED: the option was not selected")
+
+    # Final authoritative mode check: after any coding reset, so it describes the
+    # state the user actually gets.  Preflight still does an earlier guard clear
+    # before any flash.
+    say("FINAL MODE CHECK (after coding restore): energy-saving 100A and operating mode 100E")
+    try:
+        with HsfzClient(gateway, timeout=args.timeout, pending_timeout=args.pending_timeout,
+                        tester=int(args.tester_address, 16)) as cm:
+            ensure_all_modes_normal(cm, log=say)
+    except Exception as exc:
+        args._pipeline_status = "final_modes_failed"
+        say("FINAL MODE CHECK FAILED: %s" % exc)
+        return 7
+    say("FINAL MODE CHECK OK: normal")
+
+    say("FINAL SVK CHECK: comparing final F101 with the initial snapshot...")
+    try:
+        with HsfzClient(gateway, timeout=args.timeout, pending_timeout=args.pending_timeout,
+                        tester=int(args.tester_address, 16)) as cv:
+            final_entries = list(read_svk(cv))
+    except Exception as exc:
+        args._pipeline_status = "final_svk_read_failed"
+        say("FINAL SVK CHECK FAILED: could not read F101: %s" % exc)
+        return 8
+    before = Counter(tuple(e) for e in initial_entries)
+    after = Counter(tuple(e) for e in final_entries)
+    if before == after:
+        if wants_coding_restore and args._coding_restore_status != "ok":
+            args._pipeline_status = "coding_restore_failed"
+            args._pipeline_recommendations = [
+                "CAFD coding is recommended: the selected coding restore did not verify. "
+                "Use E-Sys CAFD coding or restore the saved coding backup before driving."
+            ]
+            say("FINAL SVK matches the initial snapshot, but the selected coding restore did not verify: %s"
+                % args._coding_restore_status)
+            for recommendation in args._pipeline_recommendations:
+                say("RECOMMENDED ACTION: %s" % recommendation)
+            return 8
+        args._pipeline_status = "ok"
+        say("FINAL SVK CHECK OK: %d entries identical to the initial snapshot" % len(final_entries))
+        return 0
+    missing = list((before - after).elements())
+    extra = list((after - before).elements())
+    args._pipeline_missing = [format_entry(e) for e in missing]
+    args._pipeline_extra = [format_entry(e) for e in extra]
+    args._pipeline_recommendations = svk_missing_recommendations(missing, extra)
+    args._pipeline_status = "incomplete_svk"
+    say("FINAL SVK CHECK FAILED: initial=%d final=%d" %
+        (len(initial_entries), len(final_entries)))
+    for entry in missing:
+        say("  MISSING %s" % format_entry(entry))
+    for entry in extra:
+        say("  EXTRA   %s" % format_entry(entry))
+    for recommendation in args._pipeline_recommendations:
+        say("RECOMMENDED ACTION: %s" % recommendation)
+    return 8
 
 
 def cmd_root_window(args):
@@ -853,6 +1012,7 @@ def cmd_restore(args):
             say("WARNING: HU reports EVFS %s but supplied stock SWFL is %s"
                 % (info["evfs_version"], profile["version"]))
         args.f15a = resolve_f15a(getattr(args, "f15a", None), info)
+        args.vin = info.get("vin")
         if not args.yes and input("Type RESTORE to reflash the stock EVFS> ").strip() != "RESTORE":
             return 2
         run_flash_with_direct_transfer(info, args, c, stock, profile, known_good=False)
@@ -878,10 +1038,10 @@ def add_ssh_args(p, need_flash=True):
     p.add_argument("--f15a", type=parse_f15a_arg, default=None,
                    help="optional 13-byte F15A fingerprint; omit or 'auto' to read this car's value from F101")
     p.add_argument("--restore-coding", action="store_true",
-                   help="EXPERIMENTAL: back up coding blocks before flash and try to restore them "
-                        "after the unlock reboot (readback + CAFD check; E-Sys fallback may still be needed)")
+                   help="restore the always-saved coding backup after the stock "
+                        "SWFL restore and verify the full SVK")
     p.add_argument("--force-reflash", action="store_true",
-                   help="reflash even if SSH is already open (bench testing; normally skipped as unnecessary)")
+                   help="continue without the SSH-already-open confirmation prompt")
     p.add_argument("--password-file", help="optional first line of a local file (not committed)")
     p.add_argument("--hostkey", help="optional pinned SSH SHA256 host-key fingerprint")
     p.add_argument("--plink", help="path to plink.exe")

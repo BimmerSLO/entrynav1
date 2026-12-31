@@ -10,8 +10,11 @@ sys.path.insert(0, str(ROOT))
 from entrynav1_uds import (  # noqa: E402
     ProtocolError,
     energy_mode_name,
+    ensure_all_modes_normal,
     ensure_normal_energy_mode,
+    ensure_normal_operating_mode,
     read_energy_mode,
+    read_operating_mode,
 )
 import entrynav1_ssh_unlock as core  # noqa: E402
 
@@ -78,6 +81,40 @@ class EnergyModeTest(unittest.TestCase):
                                   require_supported=False)
         clear.assert_called_once()
         self.assertEqual(info["energy_mode"], 0)
+
+    def test_all_modes_audit_clears_energy_and_operating_mode(self):
+        class AllModesClient(FakeEnergyClient):
+            def __init__(self, energy, operating, operating_stuck=False):
+                super().__init__(energy)
+                self.operating = operating
+                self.operating_stuck = operating_stuck
+
+            def request(self, target, uds, expected=None):
+                uds = bytes(uds)
+                if uds == bytes.fromhex("22 10 0E"):
+                    self.requests.append(uds)
+                    return bytes.fromhex("62 10 0E") + bytes([self.operating])
+                if uds == bytes.fromhex("31 01 10 03 00"):
+                    self.requests.append(uds)
+                    if not self.operating_stuck:
+                        self.operating = 0
+                    return bytes.fromhex("71 01 10 03")
+                return super().request(target, uds, expected)
+
+        c = AllModesClient(2, 7)
+        ensure_all_modes_normal(c, log=lambda *a: None)
+        self.assertEqual(c.mode, 0)
+        self.assertEqual(c.operating, 0)
+        self.assertIn(bytes.fromhex("31 01 10 03 00"), c.requests)
+
+        c = AllModesClient(0, 0)
+        read_operating_mode(c)
+        self.assertEqual(ensure_normal_operating_mode(c, log=lambda *a: None), 0)
+        self.assertNotIn(bytes.fromhex("31 01 10 03 00"), c.requests)
+
+        c = AllModesClient(0, 9, operating_stuck=True)
+        with self.assertRaises(ProtocolError):
+            ensure_normal_operating_mode(c, log=lambda *a: None)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Experimental HU coding backup/restore for the HOTA unlock flow.
+"""HU coding backup/restore for the HOTA unlock flow.
 
 The HU coding is exposed over UDS as eight blocks, DIDs 0x3000..0x3007
 (0x3007 contains the NCD signature). E-Sys code data is the same block set.
@@ -11,9 +11,8 @@ The tested bench coding write sequence is:
   -> 22 30 00..07 readback -> 11 01 reset
 
 The sequence, commit status and 37FE readback match the captured E-Sys CAFD
-coding write. Whether restoring these blocks after an EVFS reflash recreates
-the CAFD SVK entry has NOT yet been verified on hardware (in the reference
-trace CAFD was already present before coding); the option is experimental.
+coding write. Hardware testing on 2026-12-31 confirmed that restoring these
+blocks after the stock SWFL restore recreates the CAFD SVK entry.
 """
 from __future__ import annotations
 

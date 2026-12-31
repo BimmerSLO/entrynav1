@@ -7,12 +7,14 @@
 > patch/unlock. If the HU's BTLD or SWFL_00002465 versions do not match the selected PSdZData,
 > the tool refuses the patch. This tool is not a replacement for the I-Step / PSdZData update.
 
-**Windows downloads:** [GitHub Release v1.6.0](https://github.com/BimmerSLO/entrynav1/releases/tag/v1.6.0)
-— SSH Exploiter only (EXE, launcher, ZIP and SHA-256 checksums). v1.6.0 adds the faster
-direct-HU EVFS transfer (E-Sys-style large blocks), automatic energy-mode checking/clearing,
-and a UBIFS-safe root-window debug-manager restore. It builds on v1.5.0 (two more EVFS
-profiles), v1.4.0 (E-Sys installation folder field), v1.3.0 (experimental coding restore
-checkbox), v1.2.0 (single app, INI + SWFL-only modes) and v1.1.0.
+**Windows downloads:** [GitHub Release v1.7.0](https://github.com/BimmerSLO/entrynav1/releases/tag/v1.7.0)
+— SSH Exploiter only (EXE, launcher, ZIP and SHA-256 checksums). v1.7.0 adds the integrated
+unlock pipeline: automatic stock `SWFL_00002465` restore, optional post-restore CAFD coding,
+final `100A`/`100E` mode audit, and an exact initial-vs-final SVK comparison. It builds on
+v1.6.0 (fast direct-HU EVFS transfer, automatic energy-mode checking/clearing and UBIFS-safe
+root-window restore), v1.5.0 (two more EVFS profiles), v1.4.0 (E-Sys installation folder
+field), v1.3.0 (initial coding restore checkbox), v1.2.0 (single app, INI + SWFL-only modes)
+and v1.1.0.
 
 SSH-enable tooling for the first-generation BMW/MINI **EntryNav1** (`HU_ENTRYNAV`,
 ARMv7 Linux, software 130.026.001). The repository contains:
@@ -33,6 +35,12 @@ prompt. It reads the root password hash from the stock EVFS.
 > bench unit on 2026-12-29; the v1.6.0 fast-transfer and original-page root-window restore
 > were exercised on it on 2026-12-31 (the final bench validation used a test-only support-gate
 > bypass after earlier SVK experiments; the Tk GUI wrapper was not part of the live run).
+> The stock-SWFL-only restore was live-verified on 2026-12-31. The integrated pipeline
+> (patch/unlock → stock restore → coding restore → final 100A/100E mode audit → exact
+> SVK comparison) was then completed live on the same unit: it returned `0`, left both
+> modes at `0`, and the final 24-entry SVK was identical to the CAFD-complete starting
+> snapshot. The pipeline's SSH-open confirmation callback was exercised; the Tk dialogs
+> themselves were not part of the live run.
 > The 010_006_019, 130_008_003, 130_009_004 and 130_016_001 patches are built offline and
 > hash-verified but have **not been flashed on a unit**. This is not a supported BMW
 > procedure. Use only on your own bench hardware, with a tested E‑Sys / stock-SWFL recovery
@@ -109,7 +117,34 @@ Two version-specific details:
    130_x builds; the older 010 build uses MD5-crypt and is handled as well. A wrong password
    aborts before any patch or flash.
 7. Only when versions match, L3+L4 keys are available and the password matches does the
-   **Patch SWFL and unlock SSH…** button enable the existing full unlock procedure.
+   **Patch SWFL and unlock SSH…** button enable the integrated unlock pipeline.
+
+### Integrated unlock pipeline
+
+The main unlock runs this sequence and reports each stage in the log:
+
+1. Save the initial F101/SVK list, VIN, F15A and unit identity. The compatibility gate
+   requires one supported `SWFL_00002465` and `BTLD_00001ABA`.
+2. Read and save the CAFD coding backup. This happens on every run before any flash.
+   Tick **Restore coding afterwards** to also write that backup back.
+3. Flash the patched EVFS, create the temporary root window, write the persistent debug
+   switch and verify the SSH unlock.
+4. Automatically restore the original stock `SWFL_00002465` with the E-Sys-style
+   `CheckProgrammingDependencies`/VIN (`F190`) finalization, then reboot and verify.
+5. If the checkbox is ticked, restore the saved coding blocks, reset and verify.
+6. **After the coding restore**, check the final modes: read and clear `100A`
+   ENERGIESPARMODE and `100E` BETRIEBSMODE if non-normal, then read both back. A guard
+   clear also happens during preflight before any flash, but the authoritative check is
+   after coding so it proves the state left for the user. The final check occurs here,
+   not before the coding restore.
+7. Read F101 again and compare the complete final SVK multiset with the initial snapshot.
+   The log lists every missing or extra record. Exit code `0` means the whole pipeline
+   matched; `6` means the stock SWFL restore failed or did not verify; `7` means the final
+   mode check failed; `8` means the final SVK differs from the start (for example, CAFD
+   is missing when coding restore was not selected).
+   For any missing entries, the log and GUI say what to do next: missing SWFL → flash
+   the HU (stock SWFL/E-Sys flash); missing CAFD → restore/code CAFD (E-Sys coding);
+   both missing → both actions. Other missing entries recommend a full E-Sys flash.
 
 ### Faster direct-HU transfer
 
@@ -125,31 +160,30 @@ connection after 256 blocks. After the flash reset the app sends `31 01 10 10 01
 F186 state and boot the app again. If the direct listener cannot be opened, the app falls
 back to the previous gateway flash flow.
 
-### Experimental coding backup / restore
+### Coding backup and restore
 
-The EVFS reflash can leave the HU without CAFD coding; previously an E‑Sys coding pass was
-needed afterwards. Tick **Restore coding afterwards (experimental)** before starting the
-unlock to let SSH Exploiter try to avoid that:
+The backup is always read before the EVFS erase: coding blocks `0x3000–0x3007` and the
+pre-commit `0x37FE` timestamp over UDS (Coding session + L3 auth), saved as a private JSON
+file under `<work_dir>\coding_backups\`.
 
-- before the EVFS erase it reads coding blocks `0x3000–0x3007` and the pre-commit `0x37FE`
-  timestamp over UDS (Coding session + L3 auth) and saves a private JSON backup under
-  `<work_dir>\coding_backups\`;
-- after the unlock reboot is verified it writes the original blocks and original NCD signature
-  back, commits (`31 01 0F 01`, requiring the `00` success byte seen from E-Sys), restores the
-  saved timestamp, verifies the `37FE` readback, reads the blocks back, resets, and checks
-  whether the CAFD entry is present.
+The checkbox is **unchecked by default** and only controls whether that backup is written
+back. When ticked, the restore happens **after** the stock SWFL restore has completed:
+write the original blocks and NCD signature, commit (`31 01 0F 01`, requiring the `00`
+success byte seen from E-Sys), restore the timestamp, verify `37FE` and block readback,
+reset and verify. The final SVK comparison is the authority on whether CAFD came back.
 
-The checkbox is **unchecked by default**. This restore path is **experimental**: the basic
-coding write sequence was verified on the bench, but recreating the CAFD SVK entry after an
-EVFS flash has not yet been confirmed there. The app reports whether the result was verified
-OK, unverified (no CAFD), or failed; if it is not OK, code the HU with E‑Sys as before.
-Backups contain car-specific coding data — keep them local/private. The same option exists
-in the core CLI as `--restore-coding`.
+The live run on 2026-12-31 confirmed that this restore path recreates the missing CAFD
+entry after the stock SWFL restore: the final F101 was back to the 24-entry CAFD-complete
+starting snapshot. If the final check fails, code the HU with E‑Sys; the backup is
+retained. Backups contain car-specific coding data — keep them local/private. The CLI
+option is `--restore-coding`. With the option off, the pipeline still restores the stock
+SWFL, checks modes and compares the SVK; the expected result on our bench is a mismatch
+because the stock flash removes CAFD.
 
-The E-Sys CAFD-coding trace we captured uses exactly the same session/auth, eight block
-writes, commit, `37FE` write/readback and reset order. In that trace CAFD was already in
-F101 before coding and was still present afterwards, so it is not evidence that this
-sequence recreates a missing CAFD entry.
+The live-verified stock-SWFL-only restore (before this pipeline wrapper) restored
+`SWFL_00002465` to F101 (23 entries, CAFD absent) with CheckMemory `00` and CPD status
+`01`. The full chained sequence with coding restore enabled was then live-verified on
+2026-12-31 with the same successful end state recorded in the status note above.
 
 Run from source:
 
@@ -278,7 +312,9 @@ python entrynav1_ssh_unlock.py restore ... --stock-swfl ... --l3-key ...
 ```
 
 `unlock` prompts for the SSH password before flashing if it is not in
-`ENTRYNAV1_SSH_PASSWORD`/`--password-file`. It stops if TCP 22 is already open.
+`ENTRYNAV1_SSH_PASSWORD`/`--password-file`. If TCP 22 is already open, it notifies and asks
+whether to continue anyway; declining makes no changes. `--force-reflash` skips that
+confirmation, and non-interactive `--yes` counts as consent.
 `unlock` and `restore` read this car's 13-byte F15A fingerprint from the F101 header
 automatically. If the car does not return it, pass the value explicitly with
 `--f15a`; the tool will not fall back to another car's captured value. Other
@@ -319,7 +355,7 @@ The exact stock-switch test: `0x0486 % 0x269 == 0x21D` -> debug branch.
 |---|---|
 | `ssh_exploiter.py` | SSH Exploiter — the only GUI: PSdZData or SWFL-folder picker, optional INI overrides, HU/SVK read, password-gated patch/unlock. |
 | `entrynav1_psdzdata.py` | PSdZData/SWFL-folder scan, logo/session-key derivation of L3+L4, EVFS shadow hash + crypt verify. |
-| `entrynav1_coding.py` | Experimental UDS coding backup/restore (0x3000–0x3007, 0x37FE timestamp, readback check). |
+| `entrynav1_coding.py` | UDS coding backup/restore (0x3000–0x3007, 0x37FE timestamp, readback check). |
 | `entrynav1_compat.py` | Sanitized JSON compatibility-report builder (SVK/F15A/support decision; no VIN or secrets). |
 | `entrynav1_ssh_unlock.py` | CLI + shared unlock/inspect core. |
 | `entrynav1_evfs_patch.py` | EVFS profile table and offline patched-SWFL builder (5 versions). |

@@ -350,6 +350,42 @@ def ensure_normal_energy_mode(client, log=print):
     return after
 
 
+def read_operating_mode(client):
+    """Read DID 100E: 0 = no extended operating mode; 1..16 = extended modes."""
+    response = client.request(HU, bytes.fromhex("22 10 0E"), bytes.fromhex("62 10 0E"))
+    if len(response) < 4:
+        raise ProtocolError("short operating-mode response")
+    return response[3]
+
+
+def ensure_normal_operating_mode(client, log=print):
+    """Clear the extended operating mode (100E) with STEUERN_BETRIEBSMODE and read it back."""
+    mode = read_operating_mode(client)
+    log("operating mode (100E): %d" % mode)
+    if mode == 0:
+        return 0
+    log("  clearing operating mode %d to 0" % mode)
+    r = client.request(HU, bytes.fromhex("31 01 10 03 00"),
+                       bytes.fromhex("71 01 10 03"))
+    log("  STEUERN_BETRIEBSMODE 0: %s" % r.hex(" "))
+    after = read_operating_mode(client)
+    if after != 0:
+        raise ProtocolError("operating mode did not clear (still %d)" % after)
+    log("operating mode now: 0")
+    return after
+
+
+def ensure_all_modes_normal(client, log=print):
+    """Final state check: energy-saving mode 100A plus operating mode 100E."""
+    ensure_normal_energy_mode(client, log=log)
+    ensure_normal_operating_mode(client, log=log)
+    energy = read_energy_mode(client)
+    operating = read_operating_mode(client)
+    if energy != 0 or operating != 0:
+        raise ProtocolError("modes not normal after audit: 100A=%d 100E=%d" % (energy, operating))
+    return energy, operating
+
+
 def read_vin(client):
     """Read the 17-character VIN with standard UDS DID F190; return None if unsupported."""
     try:
