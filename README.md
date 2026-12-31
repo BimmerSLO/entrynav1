@@ -15,6 +15,9 @@ image. It includes v1.7.0's integrated unlock pipeline: automatic stock `SWFL_00
 restore, optional post-restore CAFD coding, final `100A`/`100E` mode audit, and an exact
 initial-vs-final SVK comparison. It builds on v1.6.0 and earlier releases.
 
+**Support:** This is a free, independent project. If it helped you and you feel generous,
+you can [send a PayPal donation to @BimmerSLO](https://paypal.me/BimmerSLO). Thank you!
+
 SSH-enable tooling for the first-generation BMW/MINI **EntryNav1** (`HU_ENTRYNAV`,
 ARMv7 Linux, software 130.026.001). The repository contains:
 
