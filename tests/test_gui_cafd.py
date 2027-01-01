@@ -38,6 +38,9 @@ class GuiCafdTest(unittest.TestCase):
     def test_pipeline_follow_up_always_reminds_to_restore_switch(self):
         gated = gui.pipeline_follow_up("130_026_001")
         self.assertIn("complete NCD/CPS + /coding backup", gated)
+        completed = gui.pipeline_follow_up("130_026_001", coding_restore_pending=False)
+        self.assertNotIn("complete NCD/CPS + /coding backup", completed)
+        self.assertIn("restore-switch", completed)
         for version in ("130_026_001", "130_016_001", None):
             note = gui.pipeline_follow_up(version)
             self.assertIn("restore-switch", note)
@@ -56,13 +59,17 @@ class GuiCafdTest(unittest.TestCase):
         self.assertIn("cannot be detected automatically", text)
         self.assertIn("DES crypt", text)
         self.assertIn("Flash mode: Fast flash", text)
+        self.assertNotIn("restores the complete NCD/CPS", text)
+        restored = gui.unlock_confirmation_text("DES crypt", complete_restore=True)
+        self.assertIn("restores the complete NCD/CPS", restored)
+        self.assertIn("checks the six files under /coding", restored)
 
     def test_complete_backup_note_distinguishes_vehicle_coding_from_six_files(self):
         self.assertIn("six files under /coding", gui.COMPLETE_BACKUP_NOTE)
-        self.assertIn("Restore this backup afterwards", gui.COMPLETE_BACKUP_NOTE)
+        self.assertIn("After the pipeline succeeds", gui.COMPLETE_BACKUP_NOTE)
+        self.assertIn("also restores this complete backup", gui.COMPLETE_BACKUP_NOTE)
         self.assertIn("Keep Restore coding afterwards checked", gui.COMPLETE_BACKUP_NOTE)
-        self.assertIn("restores the vehicle coding", gui.COMPLETE_BACKUP_NOTE)
-        self.assertIn("does not restore the six files", gui.COMPLETE_BACKUP_NOTE)
+        self.assertIn("pipeline's vehicle-coding restore", gui.COMPLETE_BACKUP_NOTE)
         self.assertNotIn("separate from", gui.COMPLETE_BACKUP_NOTE)
         self.assertNotIn("upstream", gui.COMPLETE_BACKUP_NOTE.lower())
 

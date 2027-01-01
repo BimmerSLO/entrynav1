@@ -223,6 +223,24 @@ def local_ipv4s():
     return sorted(out)
 
 
+def local_ip_for_gateway(gateway, port=HSFZ_PORT):
+    """Return the local IPv4 address the OS routes to ``gateway``, or None."""
+    host = str(gateway or "").strip()
+    if not host:
+        return None
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect((host, int(port)))
+        ip = s.getsockname()[0]
+    except (OSError, ValueError):
+        return None
+    finally:
+        s.close()
+    if not ip or ip == "0.0.0.0" or ip.startswith("127."):
+        return None
+    return ip
+
+
 def discover_gateways(local_ip=None, timeout=3.0):
     """UDP 6811 identification broadcast; return sorted [(gateway_ip, vin_or_None)]."""
     found = {}

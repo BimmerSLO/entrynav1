@@ -115,6 +115,15 @@ block readback and final SVK. Upstream reports that this live-restored CAFD and 
 the final 24-entry SVK to the initial snapshot. It does not upload the six `/coding` files,
 which remains the purpose of the complete helper.
 
+In SSH Exploiter, when the complete-backup gate applies and the pipeline returns success,
+the GUI automatically invokes the complete helper restore for the verified backup before
+showing the final result. The helper receives the already-verified root password internally
+and a route-derived local IPv4 address; the GUI remains busy and streams its output. A
+helper failure leaves debug SSH open and the backup intact and tells the operator to retry
+the helper rather than flash again; the ready state keeps another flash disabled. The
+helper CLI remains available for manual recovery, and the optional original-switch restore
+stays a separate action.
+
 The separate `cleanup` command is recovery-only. It uses `restore_flash_mode()` plus
 `ensure_all_modes_normal()` with readback and does not run automatically during the pipeline.
 

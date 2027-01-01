@@ -199,6 +199,38 @@ class CodingRestoreSafetyTests(unittest.TestCase):
         password.assert_called_once_with(None)
         restore.assert_not_called()
 
+    def test_gui_supplied_password_skips_the_helper_prompt(self):
+        groups = {
+            did: b"\x00" * length
+            for did, length in {
+                0x3000: 152, 0x3001: 151, 0x3002: 150, 0x3003: 150,
+                0x3004: 150, 0x3005: 150,
+            }.items()
+        }
+        args = types.SimpleNamespace(
+            backup=str(pathlib.Path(tempfile.gettempdir()) / "not-a-real-backup.json"),
+            dry_run=False,
+            allow_vin_mismatch=False,
+            gateway="192.0.2.1",
+            local_ip="192.0.2.2",
+            timeout=1.0,
+            wait=1.0,
+            password_file=None,
+            _password="test-only-password",
+        )
+        with mock.patch.object(coding, "key_status", return_value={"available": True}), \
+                mock.patch.object(coding, "_load_keys_checked", return_value=(None, None)), \
+                mock.patch.object(coding, "_load_backup", return_value=(groups, b"cps", "")), \
+                mock.patch.object(coding_cli, "ncd_status", return_value=(True, 0)), \
+                mock.patch.object(coding_cli, "read_target_vin", return_value=""), \
+                mock.patch.object(coding_cli.remote, "root_password") as password, \
+                mock.patch.object(coding, "restore_backup",
+                                  side_effect=RuntimeError("stop after password check")) as restore:
+            with self.assertRaises(RuntimeError):
+                coding_cli.cmd_restore(args)
+        password.assert_not_called()
+        restore.assert_called_once()
+
 
 class CompleteBackupTests(unittest.TestCase):
     def test_backup_creates_private_complete_directory(self):

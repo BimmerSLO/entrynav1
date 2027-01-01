@@ -26,8 +26,12 @@ choice and the v1.7.6 2,043-byte UBIFS node fix remain included.
 > The fork additions are covered by offline tests and passed a complete live run on the
 > earlier v1.7.3-based combination through the separate `/coding` helper restore: fast direct transfer,
 > stock EVFS restore, coding restore, final mode/SVK audit, and the helper's CAFD, NCD/CPS,
-> `/coding` byte and HMI checks all passed. Restoring the original switch to close debug SSH
-> remains a separate, optional operator step.
+> `/coding` byte and HMI checks all passed. The GUI now runs that complete helper restore
+> automatically after a successful `130.026.001` pipeline; if the helper stage fails, it
+> keeps another flash disabled and points to a manual helper retry. The automatic GUI chain
+> is covered by offline tests and a real-Tk smoke test, but has not yet been run on a
+> vehicle. Restoring the original switch to close debug SSH remains a separate, optional
+> operator step.
 
 **Support:** This is a free, independent project. If it helped you and you feel generous,
 you can [send a PayPal donation to @BimmerSLO](https://paypal.me/BimmerSLO). Thank you!
@@ -206,10 +210,13 @@ vehicle write; the upstream raw UDS coding backup below is still made automatica
 
 The pipeline's coding restore operates on the UDS coding blocks; it does not upload the
 six reconstructed files under `/coding`. For `130.026.001`, this fork therefore requires the
-complete backup above and documents the separate complete helper restore below. After that
-restore and any fallback E-Sys work, you may optionally restore the captured original `/var`
-switch to close debug SSH and return to the original SSH/firewall state. Skipping that step
-keeps debug SSH open across reboots.
+complete backup above. In SSH Exploiter, after the pipeline succeeds, the app automatically
+runs the complete helper restore from that verified backup and verifies the six `/coding`
+files and HMI. If the helper stage fails, the app keeps debug SSH open and tells you to retry
+the helper, not the flash. The standalone helper remains available for CLI and recovery use.
+After the complete restore and any fallback E-Sys work, you may optionally restore the
+captured original `/var` switch to close debug SSH and return to the original SSH/firewall
+state. Skipping that step keeps debug SSH open across reboots.
 
 ### Faster direct-HU transfer
 
@@ -265,8 +272,9 @@ The live-verified stock-SWFL-only restore (before this pipeline wrapper) restore
 
 ### Run logs and Wireshark trace
 
-At the end of every **Patch SWFL and unlock SSH** attempt — success, failure, or a declined
-SSH-open confirmation — the app writes two timestamped files and shows their paths:
+At the end of every **Patch SWFL and unlock SSH** attempt — success, failure, a declined
+SSH-open confirmation, or the automatic complete restore stage when it runs — the app writes
+two timestamped files and shows their paths:
 
 - `Documents\SSH Exploiter Logs\entrynav1-YYYYMMDD-HHMMSS.log` — the ordinary text log,
   the same content shown in the GUI log pane;
@@ -311,8 +319,11 @@ connecting, **Back up NCD/CPS + /coding…** performs the read-only capture. The
 newest verified backup for that VIN, and the unlock button stays disabled until one is
 present. The upstream raw-block backup remains automatic and its GUI restore is checked by
 default. If the HU has no CAFD entry, the complete gate cannot be satisfied; restore CAFD
-with E-Sys first. On a controlled bench only, the CLI `--skip-coding-backup-check` bypasses
-this gate.
+with E-Sys first. When the unlock pipeline succeeds, the GUI automatically runs the complete
+helper restore from the verified backup while staying busy. If that stage fails, debug SSH
+remains open, the backup is retained for a manual helper retry, and the GUI keeps another
+flash disabled. On a controlled bench only, the CLI
+`--skip-coding-backup-check` bypasses this gate.
 
 For CLI use:
 
@@ -331,12 +342,13 @@ python entrynav1_coding_backup_restore.py restore `
     --gateway 169.254.96.86 --local-ip 169.254.96.1
 ```
 
-The helper is currently limited to `130.026.001`. The restore command prompts for the root
-password and should be run after the integrated pipeline reports success while debug SSH is
-still enabled. The complete helper restore has now been run end-to-end on a vehicle: it
-verified CAFD presence, the NCD signature, NCD groups and CPS, byte-identical `/coding`
-files and `HMI.service` active. The integrated pipeline's SVK/CAFD result alone still does
-not prove the `/coding` filesystem layer; run the helper to verify it.
+The helper is currently limited to `130.026.001`. The standalone restore command prompts for
+the root password and remains available for manual recovery after the integrated pipeline
+while debug SSH is still enabled; the GUI invokes the same helper automatically using the
+already-verified password. The complete helper restore has now been run end-to-end on a
+vehicle: it verified CAFD presence, the NCD signature, NCD groups and CPS, byte-identical
+`/coding` files and `HMI.service` active. The integrated pipeline's SVK/CAFD result alone
+still does not prove the `/coding` filesystem layer; the helper verification covers that.
 
 The restore success output ends with an optional-step reminder to restore the original
 `/var` switch after the HMI check and any fallback E-Sys work. The helper does not restore
@@ -548,7 +560,8 @@ python entrynav1_ssh_unlock.py unlock `
     --restore-coding `
     --switch-backup-dir backups\switch
 
-# after a successful pipeline: restore the six /coding filesystem files (root SSH required)
+# after a successful CLI pipeline: restore the six /coding filesystem files (root SSH required)
+# (SSH Exploiter runs this helper stage automatically after a successful gated pipeline)
 python entrynav1_coding_backup_restore.py restore `
     --backup backups\<backup-directory> `
     --gateway 169.254.96.86 --local-ip 169.254.96.1
@@ -624,8 +637,10 @@ environment variable those tests are skipped; INI and inventory parser tests sti
 6. Automatically flash stock `SWFL_00002465` back, restore the saved UDS coding blocks, reset,
    and audit `100A`/`100E` and the complete final SVK against the initial snapshot. The
    original manager file on the tested unit was 29,052 bytes.
-7. Restore the six `/coding` files from the complete backup helper. Optionally restore the
-   captured original switch as the final step to close debug SSH; skipping it keeps SSH open.
+7. In SSH Exploiter, the complete helper restore for `130.026.001` runs automatically after
+   a successful pipeline and verifies the six `/coding` files and HMI. The helper CLI can
+   also perform that restore manually for recovery. Optionally restore the captured original
+   switch as the final step to close debug SSH; skipping it keeps SSH open.
 
 The exact stock-switch test: `0x0486 % 0x269 == 0x21D` -> debug branch.
 

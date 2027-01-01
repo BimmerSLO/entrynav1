@@ -720,3 +720,31 @@ saved.
 Offline verification on this safety branch after the v1.7.8 rebase: **171 tests passed, 1
 optional password-crypt test skipped**, using the full PSdZData, all five stock SWFLs and the
 private E-Sys `resource.jar`.
+
+## GUI post-pipeline complete coding restore (v1.7.8 integration, 2027-01-02)
+
+For `130.026.001`, SSH Exploiter now chains the complete helper restore after the existing
+unlock pipeline returns success with `pipeline_status == "ok"` and a verified complete
+backup. The app stays busy and reports the restoring phase; the final success dialog is
+shown only after the helper verifies the six `/coding` files, CAFD, NCD/CPS and
+`HMI.service` active.
+
+If the helper stage fails, the GUI warns, keeps debug SSH open and the verified backup
+intact, and tells the operator to retry the helper rather than flash again. The ready state
+also reports the helper failure, points to the manual retry and keeps another flash
+disabled. The optional original-switch restore remains separate. The helper accepts the
+GUI's already-verified root password in-process and uses a route-derived local IPv4; its
+CLI remains unchanged for manual recovery.
+
+Since v1.7.7, an otherwise successful run that leaves debug SSH open shows the
+SSH-open readiness message and asks for confirmation before another patch. The
+helper-failure guard is separate and keeps another patch disabled while it is active. The
+complete helper remains limited to the `130.026.001` baseline.
+
+The v1.7.8 per-run text log and optional Wireshark capture cover both the upstream pipeline
+and the automatic helper restore: the capture starts before `cmd_unlock` and stops only
+after the complete restore returns. The UI then saves the regular log and announces the
+pair after the final result.
+
+Offline verification on this v1.7.8-based follow-up: **190 tests passed, 1 optional
+password-crypt test skipped**. The new GUI finalization has not yet been run on a vehicle.

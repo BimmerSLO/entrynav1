@@ -298,7 +298,8 @@ def cmd_restore(args: argparse.Namespace) -> int:
 
     # Acquire the SSH credential before the first vehicle write so a
     # non-interactive run cannot stop halfway through the coding sequence.
-    password = remote.root_password(getattr(args, "password_file", None))
+    password = getattr(args, "_password", None) or remote.root_password(
+        getattr(args, "password_file", None))
 
     log("writing NCD/CPS from backup (includes readback before CPS commit)")
     try:
