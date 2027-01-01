@@ -39,9 +39,11 @@ NO_CAFD = INITIAL_SVK[:1] + INITIAL_SVK[2:]
 class UnlockCodingFlowTest(unittest.TestCase):
     def run_flow(self, restore, final_entries=None, modes_fail=False,
                  coding_restore_raises=False, ssh_open=False, confirm_result=None,
-                 hu_ip="169.254.63.78"):
+                 hu_ip="169.254.63.78", flash_mode=None):
         events = []
         args = make_args(restore)
+        if flash_mode is not None:
+            args.flash_mode = flash_mode
         if confirm_result is not None:
             args.confirm_ssh_open = lambda prompt: confirm_result
         final_entries = INITIAL_SVK if final_entries is None else final_entries
@@ -176,11 +178,18 @@ class UnlockCodingFlowTest(unittest.TestCase):
         self.assertIn("capture", events)
         self.assertIn("flash-patch", events)
 
-    def test_zero_hu_ip_refuses_before_backup_or_flash(self):
-        rc, args, events = self.run_flow(True, hu_ip="0.0.0.0")
-        self.assertEqual(rc, 2)
-        self.assertEqual(args._pipeline_status, "failed")
-        self.assertEqual(events, [])
+    def test_zero_hu_ip_refuses_before_backup_or_flash_for_both_modes(self):
+        for mode in ("fast", "slow"):
+            rc, args, events = self.run_flow(True, hu_ip="0.0.0.0", flash_mode=mode)
+            self.assertEqual(rc, 2)
+            self.assertEqual(args._pipeline_status, "failed")
+            self.assertEqual(events, [])
+
+    def test_slow_flash_with_valid_ip_proceeds(self):
+        rc, args, events = self.run_flow(True, flash_mode="slow")
+        self.assertEqual(rc, 0)
+        self.assertEqual(args._pipeline_status, "ok")
+        self.assertIn("flash-patch", events)
 
 
 class SshOpenConfirmationTest(unittest.TestCase):

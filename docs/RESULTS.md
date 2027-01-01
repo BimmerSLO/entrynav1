@@ -313,12 +313,11 @@ to 0, and finished with 24 entries identical to the initial SVK (rc=0).
 
 ## v1.7.3 — flash-mode selector (2027-01-01)
 
-The GUI now offers two radio buttons: **Slow flash** (default) and **Fast flash
-(experimental)**. Slow forces the legacy ~21-minute gateway flash path and needs no HU IP;
-Fast uses the direct listener and requires a nonzero IP. With Fast selected and HU IP
-`0.0.0.0`, the GUI shows NOT READY and disables unlock; switching to Slow enables it. The
-CLI exposes `--flash-mode slow|fast` (default fast); the earlier `--allow-gateway-fallback`
-is a deprecated alias for slow.
+The GUI now offers two radio buttons: **Slow flash** (default) and **Fast flash**. Slow
+forces the legacy gateway flash path (~21 minutes per EVFS flash); Fast uses the direct listener.
+v1.7.3 incorrectly allowed Slow at HU IP `0.0.0.0`; v1.7.4 corrected this because the
+post-flash SSH window needs an IP for both modes. The CLI exposes `--flash-mode slow|fast`
+(default fast); the earlier `--allow-gateway-fallback` is a deprecated alias for slow.
 
 Validation: 75 tests pass (including forced-slow, mode-switch and no-IP UI tests); a
 real-Tk smoke confirmed the radio states, and a complete live fast-mode pipeline rerun after
@@ -326,3 +325,22 @@ this change returned `0` with the 24-entry SVK identical to the initial snapshot
 `100A`/`100E` modes both 0. The slow gateway path was exercised only through unit/mocked
 state checks in this round, not as a new 21-minute live run. The README preview was
 regenerated to show both flash-mode buttons.
+
+## v1.7.4 — issue #4 retry analysis and both-mode IP guard (2027-01-01)
+
+The second issue #4 log (v1.7.3, Slow flash) again showed `HU IP: 0.0.0.0`. The gateway
+transfer completed (7,403 blocks / 1,240.8 s, CheckMemory `01`), but the SSH window did not
+open and the same `debug_mode_manager` Signal-7 screen returned. v1.7.3 had incorrectly
+allowed Slow flash without a HU IP; choosing Slow only changes the transfer path, not the
+need for an IP to reach the post-flash SSH window.
+
+v1.7.4 requires a nonzero HU IP for the unlock pipeline in **both** Slow and Fast modes. At
+`0.0.0.0` the GUI shows NOT READY and unlock refuses before erase regardless of mode. The
+Fast flash label no longer says experimental. A standalone `restore --flash-mode slow`
+remains usable for emergency stock-EVFS recovery without an IP.
+
+The repair was validated live on the bench with a valid DHCP-assigned HU IP: the Slow-mode
+pipeline completed the patched transfer (7,403 blocks / 1,237.0 s), opened the temporary SSH
+window after 64.6 s, passed root-window restore, completed the stock restore transfer
+(7,403 blocks / 1,236.8 s), restored coding, returned 100A/100E to 0, and ended with the
+24-entry SVK identical to the initial snapshot (rc=0). All 77 tests pass.

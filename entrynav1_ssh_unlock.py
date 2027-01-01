@@ -271,8 +271,8 @@ def preflight_client(client, args, require_supported=True):
     if require_supported and not info["supported"]:
         raise EvfsPatchError(info["support_message"])
     if direct_transfer_ip(info) is None:
-        say("WARNING: HU IP is 0.0.0.0, so fast direct flash is unavailable. "
-            "Choose Slow flash or configure DHCP/ICS on the ENET adapter and reconnect.")
+        say("WARNING: HU IP is 0.0.0.0. The post-flash SSH window needs an IPv4 address, "
+            "so no unlock can finish until DHCP/ICS provides an address. Reconnect before unlocking.")
     return info
 
 
@@ -493,7 +493,7 @@ def finish_direct_transfer_after_reset(ip, args, log=say):
 
 
 def run_flash_with_direct_transfer(info, args, gateway_client, image, profile, known_good=True):
-    """Flash via the selected mode: slow=gateway; fast=direct HU listener (experimental)."""
+    """Flash via the selected mode: slow=gateway; fast=direct HU listener."""
     if flash_mode_from_args(args) == "slow":
         say("Using SLOW gateway flash (legacy path, about 21 minutes)...")
         return run_flash(gateway_client, image, args, profile, known_good=known_good)
@@ -526,14 +526,15 @@ def direct_transfer_ip(info):
 
 
 def require_direct_transfer_ip(info):
-    """Refuse a flash before any erase when the direct-required HU IP is absent."""
+    """Refuse a flash before any erase when the required HU IPv4 address is absent."""
     ip = direct_transfer_ip(info)
     if ip is None:
         raise ProtocolError(
-            "HU reports no IP address (DID 172A = 0.0.0.0). Direct-HU transfer is required, "
-            "so no EVFS erase or write was started. Enable DHCP/ICS or a DHCP server on the "
-            "ENET adapter, reconnect, confirm a nonzero HU IP, and retry. Alternatively "
-            "select Slow flash (CLI: --flash-mode slow) for the legacy gateway path.")
+            "HU reports no IP address (DID 172A = 0.0.0.0). The post-flash SSH window and "
+            "fast direct flash need an IPv4 address, so no EVFS erase or write was started. "
+            "Enable DHCP/ICS or a DHCP server on the ENET adapter, reconnect, confirm a "
+            "nonzero HU IP, and retry. Slow flash also needs this HU IP for the post-flash "
+            "SSH window; only standalone restore with --flash-mode slow can work without it.")
     return ip
 
 
@@ -853,8 +854,7 @@ def cmd_unlock(args):
             ip = info["ip"]
             if args.preflight:
                 return 0
-            if flash_mode_from_args(args) == "fast":
-                require_direct_transfer_ip(info)
+            require_direct_transfer_ip(info)
             if info["ssh_open"] and not confirm_continue_when_ssh_open(args, ip):
                 args._pipeline_status = "ssh_open_declined"
                 say("Aborted: no changes were made.")
@@ -1092,8 +1092,8 @@ def add_ssh_args(p, need_flash=True):
     p.add_argument("--force-reflash", action="store_true",
                    help="continue without the SSH-already-open confirmation prompt")
     p.add_argument("--flash-mode", choices=("slow", "fast"), default="fast",
-                   help="slow = legacy gateway flash (~21 minutes); fast = direct HU listener "
-                        "(experimental, requires a nonzero HU IP)")
+                   help="slow = legacy gateway flash (~21 minutes per EVFS flash; ~42 minutes full unlock); fast = direct HU listener "
+                        "(requires a nonzero HU IP; both modes need the HU IP for SSH)")
     p.add_argument("--allow-gateway-fallback", action="store_true",
                    help="deprecated alias for --flash-mode slow")
     p.add_argument("--password-file", help="optional first line of a local file (not committed)")

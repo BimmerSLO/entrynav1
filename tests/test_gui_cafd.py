@@ -97,7 +97,7 @@ class GuiCafdTest(unittest.TestCase):
         self.assertIn("0.0.0.0", app.ready_var.get())
         app.unlock_btn.configure.assert_called_with(state="disabled")
 
-    def test_zero_hu_ip_allowed_with_slow_flash(self):
+    def test_zero_hu_ip_blocks_slow_flash_too(self):
         app = self.make_app(cafd_available=True, flash_mode="slow")
         app.busy = False
         app.scan = {"mode": "psdzdata"}
@@ -111,7 +111,24 @@ class GuiCafdTest(unittest.TestCase):
                      "flash_slow_rb", "flash_fast_rb"):
             setattr(app, name, mock.MagicMock())
         app._update_ready()
-        self.assertIn("Slow flash", app.ready_var.get())
+        self.assertIn("0.0.0.0", app.ready_var.get())
+        app.unlock_btn.configure.assert_called_with(state="disabled")
+
+    def test_slow_flash_with_valid_hu_ip_is_ready(self):
+        app = self.make_app(cafd_available=True, flash_mode="slow")
+        app.busy = False
+        app.scan = {"mode": "psdzdata"}
+        app.cfg = None
+        app.result = {"success": True, "match_error": None, "password_verified": False,
+                      "info": {"ssh_open": False, "ip": "169.254.63.78"}}
+        app.ready_var = Var("")
+        for name in ("ready_label", "unlock_btn", "connect_btn", "report_btn", "browse_btn",
+                     "restore_coding_chk", "swfl_btn", "esys_entry", "esys_btn", "scan_btn",
+                     "choose_ini_btn", "clear_ini_btn", "psdz_entry",
+                     "flash_slow_rb", "flash_fast_rb"):
+            setattr(app, name, mock.MagicMock())
+        app._update_ready()
+        self.assertIn("Slow flash selected", app.ready_var.get())
         app.unlock_btn.configure.assert_called_with(state="normal")
 
 
