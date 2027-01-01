@@ -38,7 +38,8 @@ NO_CAFD = INITIAL_SVK[:1] + INITIAL_SVK[2:]
 
 class UnlockCodingFlowTest(unittest.TestCase):
     def run_flow(self, restore, final_entries=None, modes_fail=False,
-                 coding_restore_raises=False, ssh_open=False, confirm_result=None):
+                 coding_restore_raises=False, ssh_open=False, confirm_result=None,
+                 hu_ip="169.254.63.78"):
         events = []
         args = make_args(restore)
         if confirm_result is not None:
@@ -68,7 +69,7 @@ class UnlockCodingFlowTest(unittest.TestCase):
             return None
 
         info = {
-            "ssh_open": ssh_open, "ip": "169.254.63.78", "evfs_version": "130_026_001",
+            "ssh_open": ssh_open, "ip": hu_ip, "evfs_version": "130_026_001",
             "btld_numbers": ["00001ABA"], "entries": list(INITIAL_SVK),
             "vin": "1" * 17,
         }
@@ -174,6 +175,12 @@ class UnlockCodingFlowTest(unittest.TestCase):
         self.assertEqual(args._pipeline_status, "ok")
         self.assertIn("capture", events)
         self.assertIn("flash-patch", events)
+
+    def test_zero_hu_ip_refuses_before_backup_or_flash(self):
+        rc, args, events = self.run_flow(True, hu_ip="0.0.0.0")
+        self.assertEqual(rc, 2)
+        self.assertEqual(args._pipeline_status, "failed")
+        self.assertEqual(events, [])
 
 
 class SshOpenConfirmationTest(unittest.TestCase):

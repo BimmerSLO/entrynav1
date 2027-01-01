@@ -171,14 +171,20 @@ direct, after which the normal programming-session/L3 auth/flash sequence works.
 
 SSH Exploiter now performs that sequence around the existing flash flow. `RC_APM` is only
 used to enable the direct listener; after reset the app performs the two post-reset
-routines so the normal SSH-window handling can continue. If activation or the listener
-does not become available, it falls back to the original gateway flash path.
+routines so the normal SSH-window handling can continue.
+
+**v1.7.2 fail-closed guard:** direct transfer requires a nonzero IPv4 address from DID
+`172A`. If it is `0.0.0.0`, unlock and restore refuse before any EVFS erase/write; the GUI
+shows NOT READY. If activation or the listener does not become available after a valid IP,
+the flash is also refused before erase. The original ~21-minute gateway path is available
+only with explicit `--allow-gateway-fallback`, not as a silent fallback. Issue #4 reached the
+old gateway path with `HU IP: 0.0.0.0` and ended in a `debug_mode_manager` Signal-7 boot loop.
 
 TesterPresent is required on the direct link: E-Sys sends `3E 80` to target `0xDF` about
 every 2 s throughout the direct transfer. Without it the HU dropped our connection after
 256 blocks (~16.8 MB, 11.4 s). With `flash_segment(..., keepalive=True)` sending it every
-2 s, the full 30.2 MB stream took **28.5 s / 462 blocks** (E-Sys took ~27.9 s). The
-gateway flash path is unchanged and does not enable this keepalive.
+2 s, the full 30.2 MB stream took **28.5 s / 462 blocks** (E-Sys took ~27.9 s). The opt-in
+gateway flash path does not enable this keepalive.
 
 ## Root-window debug-manager restore without a readback
 

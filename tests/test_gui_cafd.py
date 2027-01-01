@@ -67,7 +67,7 @@ class GuiCafdTest(unittest.TestCase):
         app.scan = {"mode": "psdzdata"}
         app.cfg = None
         app.result = {"success": True, "match_error": None, "password_verified": False,
-                      "info": {"ssh_open": True}}
+                      "info": {"ssh_open": True, "ip": "169.254.63.78"}}
         app.ready_var = Var("")
         for name in ("ready_label", "unlock_btn", "connect_btn", "report_btn", "browse_btn",
                      "restore_coding_chk", "swfl_btn", "esys_entry", "esys_btn", "scan_btn",
@@ -77,6 +77,22 @@ class GuiCafdTest(unittest.TestCase):
         self.assertIn("already open", app.ready_var.get())
         app.unlock_btn.configure.assert_called_with(state="normal")
         app.restore_coding_chk.configure.assert_called_with(state="disabled")
+
+    def test_zero_hu_ip_disables_unlock(self):
+        app = self.make_app(cafd_available=True)
+        app.busy = False
+        app.scan = {"mode": "psdzdata"}
+        app.cfg = None
+        app.result = {"success": True, "match_error": None, "password_verified": False,
+                      "info": {"ssh_open": False, "ip": "0.0.0.0"}}
+        app.ready_var = Var("")
+        for name in ("ready_label", "unlock_btn", "connect_btn", "report_btn", "browse_btn",
+                     "restore_coding_chk", "swfl_btn", "esys_entry", "esys_btn", "scan_btn",
+                     "choose_ini_btn", "clear_ini_btn", "psdz_entry"):
+            setattr(app, name, mock.MagicMock())
+        app._update_ready()
+        self.assertIn("0.0.0.0", app.ready_var.get())
+        app.unlock_btn.configure.assert_called_with(state="disabled")
 
 
 if __name__ == "__main__":

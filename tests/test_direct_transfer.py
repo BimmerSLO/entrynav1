@@ -104,9 +104,22 @@ class DirectTransferTest(unittest.TestCase):
         finish.assert_called_once_with("169.254.1.2", args)
         self.assertTrue(direct.closed)
 
-    def test_falls_back_to_gateway_if_activation_fails(self):
+    def test_activation_failure_refuses_without_flash_by_default(self):
         gateway = FakeGateway()
         args = make_args()
+        with mock.patch.object(core, "activate_direct_hsfz", return_value=None), \
+             mock.patch.object(core, "run_flash", return_value=5) as run, \
+             mock.patch.object(core, "finish_direct_transfer_after_reset") as finish:
+            with self.assertRaises(core.ProtocolError):
+                core.run_flash_with_direct_transfer(
+                    {"ip": "169.254.1.2"}, args, gateway, b"img", {"version": "x"})
+        run.assert_not_called()
+        finish.assert_not_called()
+
+    def test_activation_failure_allows_gateway_fallback_only_when_enabled(self):
+        gateway = FakeGateway()
+        args = make_args()
+        args.allow_gateway_fallback = True
         with mock.patch.object(core, "activate_direct_hsfz", return_value=None), \
              mock.patch.object(core, "run_flash", return_value=5) as run, \
              mock.patch.object(core, "finish_direct_transfer_after_reset") as finish:
@@ -116,15 +129,33 @@ class DirectTransferTest(unittest.TestCase):
         self.assertIs(run.call_args.args[0], gateway)
         finish.assert_not_called()
 
-    def test_no_hu_ip_falls_back_without_activation(self):
+    def test_no_hu_ip_refuses_without_activation(self):
         gateway = FakeGateway()
         with mock.patch.object(core, "activate_direct_hsfz") as activate, \
              mock.patch.object(core, "run_flash", return_value=1) as run:
+            with self.assertRaises(core.ProtocolError):
+                core.run_flash_with_direct_transfer(
+                    {"ip": "0.0.0.0"}, make_args(), gateway, b"img", {"version": "x"})
+        activate.assert_not_called()
+        run.assert_not_called()
+
+    def test_no_hu_ip_allows_gateway_fallback_only_when_enabled(self):
+        gateway = FakeGateway()
+        args = make_args()
+        args.allow_gateway_fallback = True
+        with mock.patch.object(core, "activate_direct_hsfz") as activate, \
+             mock.patch.object(core, "run_flash", return_value=1) as run:
             result = core.run_flash_with_direct_transfer(
-                {"ip": "0.0.0.0"}, make_args(), gateway, b"img", {"version": "x"})
+                {"ip": "0.0.0.0"}, args, gateway, b"img", {"version": "x"})
         self.assertEqual(result, 1)
         activate.assert_not_called()
         self.assertIs(run.call_args.args[0], gateway)
+
+    def test_direct_transfer_ip_rejects_missing_and_zero(self):
+        self.assertIsNone(core.direct_transfer_ip({}))
+        self.assertIsNone(core.direct_transfer_ip({"ip": None}))
+        self.assertIsNone(core.direct_transfer_ip({"ip": "0.0.0.0"}))
+        self.assertEqual(core.direct_transfer_ip({"ip": "169.254.1.2"}), "169.254.1.2")
 
     def test_finish_after_reset_sends_rc_sdb_then_rc_aam(self):
         seen = []

@@ -290,3 +290,23 @@ CAFD was already present; NCD coding did not add the SVK CAFD record.
 
 Hardened restore_coding to require the commit's 00 status byte and to read 37FE back and
 compare it with the saved timestamp. Added a regression test; full suite now 54 tests.
+
+## v1.7.2 — fail-closed direct-IP guard after issue #4 (2027-01-01)
+
+Issue #4 reported a 130_026_001 HU with a different HWEL (`00002748`) and **`HU IP: 0.0.0.0`**.
+Because no IP was present, v1.7.1 skipped direct HU activation and used the 4 KiB gateway
+path: 7,403 blocks / 1,240.9 s. CheckMemory returned the expected patched status `01`, but
+the unit showed `debug_mode_manager-3.9.0` crashing with Signal 7 and a 90-second reset loop;
+the temporary SSH window never opened (exit code 3). E-Sys SVT showed the temporary
+`UNKN_46464646_070_070_070` placeholder and no CAFD, consistent with the patched image.
+
+The app now requires a nonzero HU IPv4 address from DID `172A` before unlock or restore.
+If it is `0.0.0.0`, the GUI shows NOT READY and the core refuses before any EVFS erase/write.
+The same fail-closed rule applies when direct activation/listener opening fails with a valid
+IP. The legacy gateway path is available only with explicit `--allow-gateway-fallback` and is
+not the validated path.
+
+Validation after the guard: all unit/flow/GUI tests pass. A complete live run on the bench
+from the 24-entry CAFD-complete state with coding restore enabled still used the direct path,
+completed both 462-block transfers, restored stock SWFL, recreated CAFD, returned both modes
+to 0, and finished with 24 entries identical to the initial SVK (rc=0).
