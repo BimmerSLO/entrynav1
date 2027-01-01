@@ -7,14 +7,14 @@
 > patch/unlock. If the HU's BTLD or SWFL_00002465 versions do not match the selected PSdZData,
 > the tool refuses the patch. This tool is not a replacement for the I-Step / PSdZData update.
 
-**Windows downloads:** [GitHub Release v1.7.5](https://github.com/BimmerSLO/entrynav1/releases/tag/v1.7.5)
-— SSH Exploiter only (EXE, launcher, ZIP and SHA-256 checksums). v1.7.5 removes the
-flash-speed selector from the GUI; **Patch SWFL and unlock SSH** always uses **Fast flash**.
-If Connect & read returns `HU IP: 0.0.0.0`, the GUI shows the “Head unit is not connected to
-the ethernet” popup and keeps the button disabled. Slow flash is **not removed from the
-program**: the core/CLI still supports `--flash-mode slow` and its deprecated alias
-`--allow-gateway-fallback`. It also includes the merged gateway-discovery/SSH-window
-robustness changes and the macOS UI fixes.
+**Windows downloads:** [GitHub Release v1.7.6](https://github.com/BimmerSLO/entrynav1/releases/tag/v1.7.6)
+— SSH Exploiter only (EXE, launcher, ZIP and SHA-256 checksums). v1.7.6 changes the
+130_026_001 patch to a 16-byte stub (`mov r0,#0; bx lr; nop; nop`), so the patched UBIFS
+data node is **2,043 bytes** again and matches the original index length. If SSH is already
+unlocked, the GUI shows “SSH is already unlocked. Patch not possible”, disables Patch SWFL
+and unlock SSH, and the CLI `unlock` refuses with return code 2. The v1.7.5 Fast-only GUI,
+zero-IP popup, retained CLI Slow flash, gateway/SSH-window robustness and macOS UI fixes
+are included.
 
 **Support:** This is a free, independent project. If it helped you and you feel generous,
 you can [send a PayPal donation to @BimmerSLO](https://paypal.me/BimmerSLO). Thank you!
@@ -42,12 +42,15 @@ prompt. It reads the root password hash from the stock EVFS.
 > (patch/unlock → stock restore → coding restore → final 100A/100E mode audit → exact
 > SVK comparison) was then completed live on the same unit: it returned `0`, left both
 > modes at `0`, and the final 24-entry SVK was identical to the CAFD-complete starting
-> snapshot. The pipeline's SSH-open confirmation callback was exercised; the Tk dialogs
+> snapshot. The earlier SSH-open confirmation callback was later replaced by a hard block in v1.7.6; the Tk dialogs
 > themselves were not part of the live run.
 > The same full pipeline was rerun successfully after the v1.7.2 fail-closed IP guard and
 > after the v1.7.3 flash-mode selector change on 2027-01-01.
 > The Slow-flash pipeline was also validated live with a DHCP-assigned HU IP in v1.7.4
 > (both 7,403-block transfers, return code 0, 24-entry SVK match).
+> The v1.7.6 2,043-byte-node candidate was unlocked from a locked bench unit (SSH closed)
+> on 2027-01-01; the patched debug-manager MD5 readback succeeded and the pipeline ended
+> with return code 0, modes 0/0 and the same 24-entry SVK.
 > The 010_006_019, 130_008_003, 130_009_004 and 130_016_001 patches are built offline and
 > hash-verified but have **not been flashed on a unit**. This is not a supported BMW
 > procedure. Use only on your own bench hardware, with a tested E‑Sys / stock-SWFL recovery
@@ -64,7 +67,7 @@ the profile from the SHA-256 of the stock SWFL you supply.
 | `130_008_003` | `debug_mode_manager-3.9.0` | `d7e1df20…b325096a` | `05e2e0c0…91eb660e` | offline-built, not flashed |
 | `130_009_004` | `debug_mode_manager-3.9.0` | `86e8385c…8c66776e` | `5c378241…bc7fa0c8` | offline-built, not flashed |
 | `130_016_001` | `debug_mode_manager-3.9.0` | `7c822251…89f92023` | `bcdc06fb…0f6dd870` | offline-built, not flashed |
-| `130_026_001` | `debug_mode_manager-3.9.0` | `6ed24c48…ae233eb7` | `a44b39fb…0d82e7d5` | bench-verified path |
+| `130_026_001` | `debug_mode_manager-3.9.0` | `6ed24c48…ae233eb7` | `06a1a1de…98d80fb` | bench-verified path |
 
 Full hashes are in [docs/PATCH_REPORT.md](docs/PATCH_REPORT.md).
 The EVFS number is `SWFL_00002465`; BTLD must be `00001ABA` (the tested unit is 130.026.001).
@@ -360,9 +363,9 @@ python entrynav1_ssh_unlock.py restore ... --stock-swfl ... --l3-key ...
 ```
 
 `unlock` prompts for the SSH password before flashing if it is not in
-`ENTRYNAV1_SSH_PASSWORD`/`--password-file`. If TCP 22 is already open, it notifies and asks
-whether to continue anyway; declining makes no changes. `--force-reflash` skips that
-confirmation, and non-interactive `--yes` counts as consent.
+`ENTRYNAV1_SSH_PASSWORD`/`--password-file`. If TCP 22 is already open, `unlock` refuses
+before any changes with code 2 and **“SSH is already unlocked. Patch not possible”**;
+`--yes` does not override this, and the old `--force-reflash` option was removed.
 `unlock` requires a nonzero HU IP for either flash mode and stops before the erase at
 `0.0.0.0`. `restore` defaults to fast and also requires it; for emergency recovery without a
 HU IP use `restore --flash-mode slow`. Use `--flash-mode slow` to force the legacy gateway

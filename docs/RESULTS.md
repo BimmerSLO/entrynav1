@@ -408,3 +408,29 @@ This release also includes merged PR #6 (gateway discovery/SSH-window robustness
 (macOS UI fixes). v1.7.5 validation: **86 tests pass**, Ruff clean, real-Tk smoke confirms
 the selector is absent. The merged Fast pipeline was live-validated end to end after those
 PRs (return code 0, both 462-block transfers, final modes 0/0, 24-entry SVK match).
+
+## v1.7.6 — 2,043-byte UBIFS node and SSH-already-unlocked block (2027-01-01)
+
+Replaced the 130_026_001 8-byte stub with a 16-byte `mov r0,#0; bx lr; nop; nop` stub.
+The recompressed LZO payload is 1,995 bytes, so the UBIFS data-node length is 2,043 bytes,
+the same as the original index entry. The patched SWFL SHA-256 is
+`06a1a1dee5d6b52b5da3ae3caea3bc09c3eab5fd885f5bbd8962faad998d80fb`; the patched debug-manager
+MD5 is `f76e0fe4c12457aa42b4d526782895c8`. The builder now uses the declared stub length
+instead of a hard-coded 8-byte slice.
+
+**Locked-unit validation:** starting with SSH port 22 closed at 169.254.254.63, the
+candidate was flashed (462 blocks / 27.8 s), the temporary SSH window opened at
+169.254.254.65 after 69.5 s, and the patched `/bin/debug_mode_manager-3.9.0` was read back
+successfully: MD5 `f76e0fe4c12457aa42b4d526782895c8`, RC 0. The normal original-page
+restore, stock SWFL restore (462 blocks / 28.0 s), coding restore and final checks passed:
+100A=0, 100E=0, 24-entry SVK identical, return code 0. This was the first full unlock from
+closed SSH with the 2,043-byte variant.
+
+`unlock` now refuses when SSH port 22 is already open, before any password/backup/flash
+work: return code 2, message “SSH is already unlocked. Patch not possible”. The GUI shows
+the same message and keeps Patch SWFL and unlock SSH disabled; `--force-reflash` and its
+confirmation path were removed. The `restore` command remains available.
+
+v1.7.6 validation: **84 tests pass**, `ruff check --select F` is clean, the frozen EXE
+self-test passes, and the real-Tk smoke reports the exact SSH-open message with the unlock
+button disabled.

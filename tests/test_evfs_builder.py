@@ -1,6 +1,8 @@
 import hashlib
+import lzma
 import os
 import pathlib
+import struct
 import sys
 import unittest
 
@@ -46,6 +48,13 @@ class EvfsBuilderTest(unittest.TestCase):
                 patched, original_page = build_patched_swfl(stock, return_original_page=True)
                 self.assertEqual(hashlib.sha256(patched).hexdigest(),
                                  EVFS_VERSIONS[version]["patched_sha256"])
+                if version == "130_026_001":
+                    dec = lzma.LZMADecompressor(format=lzma.FORMAT_ALONE)
+                    patched_ubi = dec.decompress(patched[8:-396])
+                    self.assertTrue(dec.eof)
+                    node_offset = EVFS_VERSIONS[version]["node_offset"]
+                    self.assertEqual(struct.unpack_from("<I", patched_ubi, node_offset + 16)[0],
+                                     EVFS_VERSIONS[version]["original_node_len"])
                 self.assertEqual(len(original_page), 4096)
                 page_offset = DEBUG_MANAGER_OFFSET % 4096
                 self.assertEqual(original_page[page_offset:page_offset + 8],

@@ -37,17 +37,21 @@ LEB 361 in-LEB offset 8,712):
 - Original LZO payload: 1,995 bytes, decompressing to the 4,096-byte file block
 - Data block offset: **3,104**
 - Bytes there: `f0 4f 2d e9 95 de 4d e2`
-- Replacement: `00 00 a0 e3 1e ff 2f e1` (`mov r0,#0; bx lr`)
+- Replacement (v1.7.6): `00 00 a0 e3 1e ff 2f e1 00 00 a0 e1 00 00 a0 e1`
+  (`mov r0,#0; bx lr; nop; nop`)
 
-The patched LZO packet is 1,998 bytes at python-lzo level 9 with no header. The new node is
-2,046 bytes; the 2,048-byte aligned slot is filled with `ff` after the node. The node CRC
-is written at offset +4 as `crc32(node[8:])` (the builder reproduces the previously booted
-patched SWFL exactly).
+The patched LZO packet is **1,995 bytes** at python-lzo level 9 with no header. The new node
+is **2,043 bytes**, the same as the original indexed length; the 2,048-byte aligned slot is
+filled with `ff` after the node. The node CRC is written at offset +4 as
+`crc32(node[8:])`. The 16-byte overwrite changes 15 byte values because byte 3,112 was
+already zero. The resulting patched SWFL SHA-256 is
+`06a1a1dee5d6b52b5da3ae3caea3bc09c3eab5fd885f5bbd8962faad998d80fb`.
 
 `build_patched_swfl()` checks the exact stock SHA-256, recompresses the modified UBI with
 `lzma.compress(..., format=lzma.FORMAT_ALONE)`, sets bytes 5–12 of the LZMA-alone header to
 48,758,784 (little-endian), pads with zeros to the original 30,223,318-byte stream slot and
-keeps the 396-byte stock descriptor. No SWE descriptor or signature is edited.
+keeps the 396-byte stock descriptor. With preset 6 the stream is 30,222,380 bytes (938
+bytes of padding). No SWE descriptor or signature is edited.
 
 Expected CheckMemory response:
 
@@ -191,13 +195,12 @@ every 2 s throughout the direct transfer. Without it the HU dropped our connecti
 2 s, the full 30.2 MB stream took **28.5 s / 462 blocks** (E-Sys took ~27.9 s). The slow
 gateway flash path does not enable this keepalive.
 
-## Root-window debug-manager restore without a readback
+## Root-window debug-manager restore
 
-The patched UBIFS data node at the debug-manager page has length 2046 while its UBIFS
-index still records the original length 2043. Reading the patched file back therefore
-fails with `ubifs_read_node: bad node length`, and the download-first root-window code
-could not obtain it. The source of the patched image is unchanged; this is a latent
-layout mismatch in `build_patched_swfl`.
+v1.7.6 restores the original 2,043-byte UBIFS node length using the 16-byte stub, so the
+patched file can be read back through UBIFS again. On the locked-unit validation the
+patched `/bin/debug_mode_manager-3.9.0` MD5 readback succeeded (RC 0): `f76e0fe4c12457aa42b4d526782895c8`.
+The root-window code still deliberately uploads the verified original page as its restore path.
 
 `build_patched_swfl(..., return_original_page=True)` now also returns the verified
 original 4 KiB page from the stock SWFL. `build_or_load_patched()` saves it as
@@ -206,6 +209,6 @@ original 4 KiB page from the stock SWFL. `build_or_load_patched()` saves it as
 `dd if=/tmp/dm.page2 of=/bin/debug_mode_manager-3.9.0 bs=4096 seek=2 count=1 conv=notrunc`.
 It then reads the full debug-manager MD5 and accepts only the profile's original
 `original_debug_manager_md5`, writes switch `04 86`, syncs and reboots. It no longer
-downloads the unreadable patched file. Bench validation: full flow reached
+downloads the patched file. Bench validation: full flow reached
 `ENTRYNAV1_ROOT_WINDOW_OK`, `ENTRYNAV1_DM_AFTER=4bf630dede9ac52c48c01191f41ec398`,
 normal boot and `FINAL: SSH OK`.

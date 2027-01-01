@@ -60,13 +60,10 @@ class UnlockStatusTests(unittest.TestCase):
         self.assertEqual(kind, "success")
         self.assertIn("SSH unlock completed", text)
 
-    def test_already_open_and_declined_are_not_successes(self):
-        text, kind = gui.unlock_completion_status(0, "already_open")
-        self.assertEqual(kind, "normal")
-        self.assertIn("No changes", text)
-        text, kind = gui.unlock_completion_status(0, "ssh_open_declined")
-        self.assertEqual(kind, "normal")
-        self.assertIn("Cancelled", text)
+    def test_ssh_already_unlocked_is_an_error(self):
+        text, kind = gui.unlock_completion_status(2, "ssh_already_unlocked")
+        self.assertEqual(kind, "error")
+        self.assertEqual(text, "SSH is already unlocked. Patch not possible")
 
     def test_warning_codes_report_their_specific_failure(self):
         for rc, expected in ((8, "final SVK check"), (7, "final mode check"),

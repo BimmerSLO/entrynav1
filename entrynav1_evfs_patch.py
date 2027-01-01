@@ -25,6 +25,9 @@ import zlib
 ORIGINAL_DEBUG_STUB = bytes.fromhex("f04f2de995de4de2")
 CANONICAL_PATCH_STUB = bytes.fromhex("0000a0e31eff2fe1")   # mov r0,#0 ; bx lr
 LZO_FIT_PATCH_STUB = bytes.fromhex("0000a0e30ef0a0e1")       # mov r0,#0 ; mov pc,lr
+# 130_026_001: the extra NOPs make the LZO output exactly 1995 bytes again,
+# keeping the UBIFS data-node length at the original indexed 2043 bytes.
+LENGTH_PRESERVING_PATCH_STUB = bytes.fromhex("0000a0e31eff2fe10000a0e10000a0e1")
 DEBUG_MANAGER_OFFSET = 0x2C20
 UBI_BLOCK_OFFSET = 3104
 UBI_BLOCK_LEN = 4096
@@ -118,15 +121,15 @@ EVFS_VERSIONS = {
         "node_offset": 0x2D63208,
         "original_node_len": 2043,
         "aligned_len": 2048,
-        "patched_stub": CANONICAL_PATCH_STUB,
+        "patched_stub": LENGTH_PRESERVING_PATCH_STUB,
         "lzma_preset": 6,
         "debug_manager": "debug_mode_manager-3.9.0",
         "debug_manager_size": 29052,
         "original_debug_manager_sha256": "85d94a165fa624a454a3de3e322c904ba3724e4cfba3a977825c4035ba609fc4",
         "original_debug_manager_md5": "4bf630dede9ac52c48c01191f41ec398",
-        "patched_debug_manager_sha256": "0ed3d47b0b122ec6f271d3d07132130d5f6bb914bc630bcd943b6fc14b33a8c0",
-        "patched_debug_manager_md5": "0c2a961fd1a9165b6e412770daf05a4c",
-        "patched_sha256": "a44b39fb064cad42d995dd956989d62603fbc15b07bd5fc7f0c1e8aa0d82e7d5",
+        "patched_debug_manager_sha256": "9792876c94e1e6a63e46ec1533f2e366f8bf1fb76e4418e91a3d1a810d84b3e1",
+        "patched_debug_manager_md5": "f76e0fe4c12457aa42b4d526782895c8",
+        "patched_sha256": "06a1a1dee5d6b52b5da3ae3caea3bc09c3eab5fd885f5bbd8962faad998d80fb",
     },
 }
 
@@ -239,7 +242,7 @@ def build_patched_swfl(stock: bytes, return_original_page: bool = False):
 
     original_page = bytes(block)
     new_block = bytearray(block)
-    new_block[UBI_BLOCK_OFFSET:UBI_BLOCK_OFFSET + 8] = profile["patched_stub"]
+    new_block[UBI_BLOCK_OFFSET:UBI_BLOCK_OFFSET + len(profile["patched_stub"])] = profile["patched_stub"]
     compressed = lzo.compress(bytes(new_block), 9, False)
     new_node = bytearray(old_node[:UBI_DATA_HEADER])
     new_node[16:20] = (UBI_DATA_HEADER + len(compressed)).to_bytes(4, "little")
