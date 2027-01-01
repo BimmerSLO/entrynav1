@@ -232,7 +232,21 @@ def discover_gateways(local_ip=None, timeout=3.0):
         s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
         try:
             s.bind((source, 0))
-            s.sendto(bytes.fromhex("000000000011"), ("169.254.255.255", 6811))
+            # The gateway may be on a DHCP subnet (e.g. 192.168.x), not just a
+            # link-local one, so probe the limited broadcast, the link-local
+            # broadcast, and this source's own subnet-directed broadcast.
+            dests = ["255.255.255.255", "169.254.255.255"]
+            if source and source != "0.0.0.0":
+                octets = source.split(".")
+                if len(octets) == 4:
+                    directed = ".".join(octets[:3] + ["255"])
+                    if directed not in dests:
+                        dests.append(directed)
+            for dest in dests:
+                try:
+                    s.sendto(bytes.fromhex("000000000011"), (dest, 6811))
+                except OSError:
+                    pass
             s.settimeout(timeout)
             while True:
                 try:

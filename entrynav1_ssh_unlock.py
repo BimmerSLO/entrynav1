@@ -19,6 +19,8 @@ SSH host private keys.  Supply your own paths and enter the root password.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
+import ipaddress
 from collections import Counter
 import getpass
 import hashlib
@@ -549,24 +551,190 @@ def flash_mode_from_args(args):
     return mode
 
 
-def wait_for_ssh_window(gateway, tester, timeout, label="SSH window"):
-    """Poll HU IP via gateway, then TCP 22. Return the first SSH IP, or None."""
-    start = time.monotonic()
-    while time.monotonic() - start < timeout:
-        ip = None
+# Optional Windows adapter alias the HU is wired to. Set ENTRYNAV1_SSH_ADAPTER
+# to restrict the SSH-window sweep to that adapter's own private subnet; left
+# empty, the sweep range is derived from the HU's own address only (no broad
+# network scanning, and never Wi-Fi/VPN/other adapters).
+SSH_SWEEP_ADAPTER = os.environ.get("ENTRYNAV1_SSH_ADAPTER", "")
+
+
+def _adapter_ipv4(adapter):
+    """Return (networks, local_addrs) for exactly the named adapter alias.
+
+    Queries only that adapter. If the alias is empty/unknown this returns
+    ([], []): the caller must NOT broaden to other adapters, so Wi-Fi, VPN,
+    Tailscale, WSL and other networks are never scanned.
+    """
+    if not adapter:
+        return [], []
+    cmd = ["powershell", "-NoProfile", "-Command",
+           "Get-NetIPAddress -AddressFamily IPv4 -InterfaceAlias '%s' "
+           "| ForEach-Object { \"$($_.IPAddress) $($_.PrefixLength)\" }" % adapter]
+    try:
+        out = subprocess.run(cmd, capture_output=True, text=True, timeout=8).stdout
+    except Exception:
+        out = ""
+    nets, addrs = [], []
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) != 2:
+            continue
+        addr, prefix = parts
         try:
-            with HsfzClient(gateway, timeout=3.0, tester=tester) as c:
-                r = c.request(HU, bytes.fromhex("22 F1 86"), bytes.fromhex("62 F1 86"))
-                ipx = __import__("entrynav1_uds").parse_hu_ip(
-                    c.request(HU, bytes.fromhex("22 17 2A"), bytes.fromhex("62 17 2A")))
-            if ipx and ipx != "0.0.0.0":
-                ip = ipx
-                if ssh_port(ip):
-                    say("%s at %s after %.1fs (F186=%s)" %
-                        (label, ip, time.monotonic() - start, r.hex(" ")))
-                    return ip
+            net = ipaddress.ip_network("%s/%s" % (addr, prefix), strict=False)
+        except Exception:
+            continue
+        if isinstance(net, ipaddress.IPv4Network):
+            if net not in nets:
+                nets.append(net)
+            if addr not in addrs:
+                addrs.append(addr)
+    return nets, addrs
+
+
+def _local_ipv4s(adapter):
+    """Every local IPv4 on this machine, so the PC or its other adapters are
+    never mistaken for the head unit."""
+    skip = {"0.0.0.0", "127.0.0.1"}
+    try:
+        for ip in __import__("entrynav1_uds").local_ipv4s():
+            skip.add(ip)
+    except Exception:
+        pass
+    try:
+        _, addrs = _adapter_ipv4(adapter)
+        skip.update(addrs)
+    except Exception:
+        pass
+    return skip
+
+
+def _ssh_banner(ip, timeout=1.5):
+    """Return the SSH identification banner (e.g. 'SSH-2.0-OpenSSH_5.2'), or ''."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.settimeout(timeout)
+            if s.connect_ex((ip, 22)) != 0:
+                return ""
+            return s.recv(128).decode("latin-1", "replace").strip()
+    except Exception:
+        return ""
+
+
+def _is_hu_ssh(ip, known_ip):
+    """True only if ip answers SSH as the head unit. The known pre-flash HU
+    address is accepted on any banner; every other address must present the
+    HU's distinctive old OpenSSH banner, so the PC, the router or other LAN
+    devices are never mistaken for the head unit."""
+    banner = _ssh_banner(ip)
+    if not banner:
+        return False
+    if ip and ip == known_ip:
+        return True
+    low = banner.lower()
+    return "openssh_5" in low or "openssh_4" in low
+
+
+def _candidate_ssh_ips(known_ip, reported_ip, skip):
+    """HU addresses to try, best first: the gateway 172A value, the pre-flash
+    address, and any link-local (169.254.x) ARP neighbour. Local machine IPs are
+    skipped; same-subnet neighbours are NOT added blindly (that would catch the
+    PC or the router)."""
+    cands = []
+    for ip in (reported_ip, known_ip):
+        if ip and ip not in skip and ip not in cands:
+            cands.append(ip)
+    try:
+        out = subprocess.run(["arp", "-a"], capture_output=True, text=True,
+                             timeout=5).stdout
+        for m in re.findall(r"\b(\d{1,3}(?:\.\d{1,3}){3})\b", out):
+            if m.startswith("169.254.") and m not in skip and m not in cands:
+                cands.append(m)
+    except Exception:
+        pass
+    return cands
+
+
+def _sweep_open_ssh(adapter, known_ip, skip, per_host_timeout=0.3,
+                    max_hosts=1024, workers=128):
+    """Return every host on the HU adapter's private subnet with TCP 22 open,
+    excluding local machine IPs. The caller verifies each by SSH banner.
+
+    Only private, non-link-local networks of at most ``max_hosts`` hosts on the
+    given adapter are swept (a /16 link-local or a /20 is skipped). If the alias
+    is empty/unknown, only the /24 around the known HU IP is used. Other adapters
+    are never touched.
+    """
+    nets, _ = _adapter_ipv4(adapter)
+    usable = [n for n in nets
+              if n.is_private and not n.is_link_local
+              and n.num_addresses <= max_hosts + 2]
+    if not usable and known_ip and known_ip not in skip:
+        try:
+            host = ipaddress.ip_address(known_ip)
+            if host.is_private and not host.is_link_local:
+                usable.append(ipaddress.ip_network("%s/24" % known_ip, strict=False))
         except Exception:
             pass
+    hosts = []
+    if known_ip and known_ip not in skip:
+        hosts.append(known_ip)
+    for net in usable:
+        for h in net.hosts():
+            s = str(h)
+            if s not in skip and s not in hosts:
+                hosts.append(s)
+    if not hosts:
+        return []
+
+    def probe(ip):
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                s.settimeout(per_host_timeout)
+                return ip if s.connect_ex((ip, 22)) == 0 else None
+        except Exception:
+            return None
+
+    open_hosts = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
+        for result in ex.map(probe, hosts):
+            if result:
+                open_hosts.append(result)
+    return open_hosts
+
+
+def wait_for_ssh_window(gateway, tester, timeout, label="SSH window",
+                        known_ip=None, adapter=None):
+    """Poll the HU IP via the gateway, probe candidate addresses, then sweep the
+    HU adapter subnet — accepting only a host that answers SSH as the head unit
+    (verified by its banner). Return that IP, or None."""
+    if adapter is None:
+        adapter = SSH_SWEEP_ADAPTER
+    skip = _local_ipv4s(adapter)
+    start = time.monotonic()
+    announced_sweep = False
+    while time.monotonic() - start < timeout:
+        reported = None
+        try:
+            with HsfzClient(gateway, timeout=3.0, tester=tester) as c:
+                c.request(HU, bytes.fromhex("22 F1 86"), bytes.fromhex("62 F1 86"))
+                reported = __import__("entrynav1_uds").parse_hu_ip(
+                    c.request(HU, bytes.fromhex("22 17 2A"), bytes.fromhex("62 17 2A")))
+        except Exception:
+            pass
+        for ip in _candidate_ssh_ips(known_ip, reported, skip):
+            if _is_hu_ssh(ip, known_ip):
+                say("%s at %s after %.1fs" % (label, ip, time.monotonic() - start))
+                return ip
+        if adapter and not announced_sweep:
+            say("%s: no direct hit yet; sweeping adapter %s subnet for the HU's SSH"
+                % (label, adapter))
+            announced_sweep = True
+        for ip in _sweep_open_ssh(adapter, known_ip, skip):
+            if _is_hu_ssh(ip, known_ip):
+                say("%s at %s (adapter sweep) after %.1fs"
+                    % (label, ip, time.monotonic() - start))
+                return ip
         time.sleep(1.0)
     return None
 
@@ -891,7 +1059,8 @@ def cmd_unlock(args):
         return 2
 
     say("waiting for temporary SSH window after reset...")
-    ip = wait_for_ssh_window(gateway, int(args.tester_address, 16), args.window_timeout)
+    ip = wait_for_ssh_window(gateway, int(args.tester_address, 16), args.window_timeout,
+                             known_ip=ip)
     if not ip:
         say("ERROR: SSH window did not open. Do not keep retrying blindly; reflash stock EVFS")
         say("with the restore command or a full E-Sys HU update.")
