@@ -14,14 +14,15 @@ The current support gate, in code, requires:
   - `130_016_001` — offline-built and hash-verified only, not flashed on hardware;
   - `130_026_001` — the bench-verified path.
 
-The GUI offers **Slow flash** (default; legacy gateway path, ~21 minutes per EVFS flash, ~42 minutes full unlock) and **Fast flash**
-(direct HU path). **Both modes require a nonzero HU IPv4 address from DID `172A`** for the
-unlock pipeline, because the post-flash SSH window also needs IP. If the HU reports
-`0.0.0.0`, the GUI shows NOT READY and unlock refuses before any EVFS erase or write
-regardless of mode. Configure DHCP/ICS (or a DHCP server) on the ENET adapter and reconnect.
-A standalone `restore --flash-mode slow` remains available without a HU IP. CLI:
-`--flash-mode slow|fast` (default fast); `--allow-gateway-fallback` is a deprecated alias
-for slow.
+**GUI: Fast flash only (v1.7.5).** The selector was removed; the GUI always uses Fast
+flash (direct HU path). **Slow flash remains in the program/CLI** via `--flash-mode slow`
+(legacy gateway path, ~21 minutes per EVFS flash, ~42 minutes full unlock) or the
+deprecated `--allow-gateway-fallback` alias. Both modes require a nonzero HU IPv4 address
+from DID `172A` for the unlock pipeline, because the post-flash SSH window also needs IP.
+If the HU reports `0.0.0.0`, the GUI shows a “Head unit is not connected to the ethernet”
+popup and unlock refuses before any EVFS erase or write. Configure DHCP/ICS (or a DHCP
+server) on the ENET adapter and reconnect. A standalone `restore --flash-mode slow`
+remains available without a HU IP.
 
 The EVFS SWFL must match the SHA-256 of the stock image in the selected PSdZData; the
 per-car F15A is read from F101. Any other BTLD/EVFS version is rejected **before** erasing

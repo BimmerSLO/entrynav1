@@ -173,17 +173,17 @@ SSH Exploiter now performs that sequence around the existing flash flow. `RC_APM
 used to enable the direct listener; after reset the app performs the two post-reset
 routines so the normal SSH-window handling can continue.
 
-**Flash mode selector (v1.7.4):** the GUI offers Slow flash (default) and Fast flash. Slow
-flash uses the gateway path (~21 minutes per EVFS flash, ~42 minutes full unlock); Fast flash uses the direct listener. Both modes
-require a nonzero IPv4 address from DID `172A` for the unlock pipeline, because the
-post-flash SSH window is reached over IP. If it is `0.0.0.0`, the GUI shows NOT READY and
-unlock refuses before any EVFS erase/write for either mode. A standalone
-`restore --flash-mode slow` can still recover a stock EVFS without an IP. If Fast activation
-or the listener fails after a valid IP, the flash is also refused before erase. The CLI
-defaults to fast; `--flash-mode slow` selects the gateway path and
-`--allow-gateway-fallback` is a deprecated alias. Issue #4 reached the old gateway path with
-`HU IP: 0.0.0.0` and ended in a `debug_mode_manager` Signal-7 boot loop; v1.7.3's Slow retry
-failed the same way while the IP remained zero.
+**GUI: Fast flash only (v1.7.5):** the two-option GUI selector was removed; the GUI always
+passes `flash_mode="fast"` and uses the direct listener. The core still supports Slow
+flash through `--flash-mode slow` (legacy gateway path, ~21 minutes per EVFS flash) and
+`--allow-gateway-fallback`. Both modes require a nonzero IPv4 address from DID `172A` for
+the unlock pipeline, because the post-flash SSH window is reached over IP. At `0.0.0.0` the
+GUI shows the “Head unit is not connected to the ethernet” popup and keeps unlock disabled;
+`unlock` refuses before any EVFS erase/write. A standalone `restore --flash-mode slow` can
+still recover a stock EVFS without an IP. If Fast activation or the listener fails after a
+valid IP, the flash is also refused before erase. Issue #4 reached the old gateway path
+with `HU IP: 0.0.0.0` and ended in a `debug_mode_manager` Signal-7 boot loop; v1.7.3's Slow
+retry failed the same way while the IP remained zero.
 
 TesterPresent is required on the direct link: E-Sys sends `3E 80` to target `0xDF` about
 every 2 s throughout the direct transfer. Without it the HU dropped our connection after

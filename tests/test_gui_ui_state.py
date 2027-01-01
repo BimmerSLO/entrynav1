@@ -33,7 +33,6 @@ class UnlockDialogTests(unittest.TestCase):
             "shadow_kind": "DES crypt",
         }
         app.cfg = SimpleNamespace(password="test-password")
-        app.flash_mode_var = Var("fast")
         app._log = mock.Mock()
         return app
 
@@ -47,7 +46,7 @@ class UnlockDialogTests(unittest.TestCase):
         self.assertIs(args[0], app.root)
         self.assertEqual(args[1], gui.APP_NAME)
         self.assertIn("Password matches the EVFS", args[2])
-        self.assertIn("Flash mode:", args[2])
+        self.assertIn("Flash mode: Fast flash", args[2])
         self.assertEqual(kwargs["confirm_text"], "Patch")
         self.assertEqual(kwargs["cancel_text"], "Cancel")
 

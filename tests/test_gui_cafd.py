@@ -21,12 +21,12 @@ class Var:
 
 
 class GuiCafdTest(unittest.TestCase):
-    def make_app(self, cafd_available=None, flash_mode="slow"):
+    def make_app(self, cafd_available=None):
         app = gui.ExploiterApp.__new__(gui.ExploiterApp)
         app.cafd_available = cafd_available
         app.cafd_warning_shown = False
+        app.hu_ip_warning_shown = False
         app.restore_coding_var = Var(True)
-        app.flash_mode_var = Var(flash_mode)
         app._log = mock.Mock()
         return app
 
@@ -72,8 +72,7 @@ class GuiCafdTest(unittest.TestCase):
         app.ready_var = Var("")
         for name in ("ready_label", "unlock_btn", "connect_btn", "report_btn", "browse_btn",
                      "restore_coding_chk", "swfl_btn", "esys_entry", "esys_btn", "scan_btn",
-                     "choose_ini_btn", "clear_ini_btn", "psdz_entry",
-                     "flash_slow_rb", "flash_fast_rb"):
+                     "choose_ini_btn", "clear_ini_btn", "psdz_entry"):
             setattr(app, name, mock.MagicMock())
         app._update_ready()
         self.assertIn("already open", app.ready_var.get())
@@ -81,7 +80,7 @@ class GuiCafdTest(unittest.TestCase):
         app.restore_coding_chk.configure.assert_called_with(state="disabled")
 
     def test_zero_hu_ip_disables_unlock(self):
-        app = self.make_app(cafd_available=True, flash_mode="fast")
+        app = self.make_app(cafd_available=True)
         app.busy = False
         app.scan = {"mode": "psdzdata"}
         app.cfg = None
@@ -90,32 +89,14 @@ class GuiCafdTest(unittest.TestCase):
         app.ready_var = Var("")
         for name in ("ready_label", "unlock_btn", "connect_btn", "report_btn", "browse_btn",
                      "restore_coding_chk", "swfl_btn", "esys_entry", "esys_btn", "scan_btn",
-                     "choose_ini_btn", "clear_ini_btn", "psdz_entry",
-                     "flash_slow_rb", "flash_fast_rb"):
+                     "choose_ini_btn", "clear_ini_btn", "psdz_entry"):
             setattr(app, name, mock.MagicMock())
         app._update_ready()
-        self.assertIn("0.0.0.0", app.ready_var.get())
+        self.assertIn("not connected to the ethernet", app.ready_var.get())
         app.unlock_btn.configure.assert_called_with(state="disabled")
 
-    def test_zero_hu_ip_blocks_slow_flash_too(self):
-        app = self.make_app(cafd_available=True, flash_mode="slow")
-        app.busy = False
-        app.scan = {"mode": "psdzdata"}
-        app.cfg = None
-        app.result = {"success": True, "match_error": None, "password_verified": False,
-                      "info": {"ssh_open": False, "ip": "0.0.0.0"}}
-        app.ready_var = Var("")
-        for name in ("ready_label", "unlock_btn", "connect_btn", "report_btn", "browse_btn",
-                     "restore_coding_chk", "swfl_btn", "esys_entry", "esys_btn", "scan_btn",
-                     "choose_ini_btn", "clear_ini_btn", "psdz_entry",
-                     "flash_slow_rb", "flash_fast_rb"):
-            setattr(app, name, mock.MagicMock())
-        app._update_ready()
-        self.assertIn("0.0.0.0", app.ready_var.get())
-        app.unlock_btn.configure.assert_called_with(state="disabled")
-
-    def test_slow_flash_with_valid_hu_ip_is_ready(self):
-        app = self.make_app(cafd_available=True, flash_mode="slow")
+    def test_fast_flash_with_valid_hu_ip_is_ready(self):
+        app = self.make_app(cafd_available=True)
         app.busy = False
         app.scan = {"mode": "psdzdata"}
         app.cfg = None
@@ -124,12 +105,30 @@ class GuiCafdTest(unittest.TestCase):
         app.ready_var = Var("")
         for name in ("ready_label", "unlock_btn", "connect_btn", "report_btn", "browse_btn",
                      "restore_coding_chk", "swfl_btn", "esys_entry", "esys_btn", "scan_btn",
-                     "choose_ini_btn", "clear_ini_btn", "psdz_entry",
-                     "flash_slow_rb", "flash_fast_rb"):
+                     "choose_ini_btn", "clear_ini_btn", "psdz_entry"):
             setattr(app, name, mock.MagicMock())
         app._update_ready()
-        self.assertIn("Slow flash selected", app.ready_var.get())
+        self.assertIn("Ready: EVFS matches", app.ready_var.get())
+        self.assertNotIn("Slow flash", app.ready_var.get())
         app.unlock_btn.configure.assert_called_with(state="normal")
+
+    def test_zero_hu_ip_popup_is_shown_once(self):
+        app = self.make_app()
+        with mock.patch.object(gui.messagebox, "showwarning") as warning:
+            app._warn_if_no_hu_ip({"ip": "0.0.0.0"})
+            app._warn_if_no_hu_ip({"ip": "0.0.0.0"})
+            warning.assert_called_once()
+            self.assertEqual(
+                warning.call_args.args[1],
+                "Head unit is not connected to the ethernet. Check connections. "
+                "Patch and unlock is not possible.")
+        self.assertIn("not connected to the ethernet", app._log.call_args.args[0])
+
+    def test_valid_hu_ip_does_not_show_zero_ip_popup(self):
+        app = self.make_app()
+        with mock.patch.object(gui.messagebox, "showwarning") as warning:
+            app._warn_if_no_hu_ip({"ip": "169.254.63.78"})
+            warning.assert_not_called()
 
 
 if __name__ == "__main__":

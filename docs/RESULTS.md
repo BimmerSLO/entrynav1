@@ -390,3 +390,21 @@ skipped**, including new checks for the status mapping, event-handler behavior a
 labels. A real-Tk smoke test confirmed the Patch/Cancel button labels and outcomes,
 Escape/window-close cancellation, and the status colours. No vehicle-facing workflow code
 changed.
+
+## v1.7.5 — GUI selector removed, zero-IP popup (2027-01-01)
+
+The GUI flash-speed selector was removed; **Patch SWFL and unlock SSH** always passes
+`flash_mode="fast"`. Slow flash remains in the core and CLI (`--flash-mode slow`, with
+`--allow-gateway-fallback` as its deprecated alias) and is unchanged.
+
+If Connect & read returns HU IP `0.0.0.0`, the GUI shows the popup “Head unit is not
+connected to the ethernet. Check connections. Patch and unlock is not possible.” and
+disables Patch SWFL and unlock SSH. The message is also logged and shown in the ready
+label; the popup is shown once per Connect & read attempt. `unlock` continues to refuse
+before any EVFS erase/write at zero IP for both flash modes; standalone
+`restore --flash-mode slow` remains available without an IP.
+
+This release also includes merged PR #6 (gateway discovery/SSH-window robustness) and PR #5
+(macOS UI fixes). v1.7.5 validation: **86 tests pass**, Ruff clean, real-Tk smoke confirms
+the selector is absent. The merged Fast pipeline was live-validated end to end after those
+PRs (return code 0, both 462-block transfers, final modes 0/0, 24-entry SVK match).

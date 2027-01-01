@@ -7,14 +7,14 @@
 > patch/unlock. If the HU's BTLD or SWFL_00002465 versions do not match the selected PSdZData,
 > the tool refuses the patch. This tool is not a replacement for the I-Step / PSdZData update.
 
-**Windows downloads:** [GitHub Release v1.7.4](https://github.com/BimmerSLO/entrynav1/releases/tag/v1.7.4)
-— SSH Exploiter only (EXE, launcher, ZIP and SHA-256 checksums). v1.7.4 fixes the issue #4
-retry with v1.7.3: **both** **Slow flash** and **Fast flash** now require a nonzero HU IP
-before unlock, because the post-flash SSH window also needs the address. Slow flash only
-selects the gateway transfer route (~21 minutes per EVFS flash, ~42 minutes full unlock); it is not a workaround for a missing HU IP.
-The Fast flash option is now labelled simply **Fast flash**. It includes v1.7.3's GUI flash-mode
-selector and its earlier features (v1.7.2 fail-closed IP guard, v1.7.1 checked-by-default
-coding restore / CAFD-missing guard / SSH-open confirmation, v1.7.0 integrated pipeline).
+**Windows downloads:** [GitHub Release v1.7.5](https://github.com/BimmerSLO/entrynav1/releases/tag/v1.7.5)
+— SSH Exploiter only (EXE, launcher, ZIP and SHA-256 checksums). v1.7.5 removes the
+flash-speed selector from the GUI; **Patch SWFL and unlock SSH** always uses **Fast flash**.
+If Connect & read returns `HU IP: 0.0.0.0`, the GUI shows the “Head unit is not connected to
+the ethernet” popup and keeps the button disabled. Slow flash is **not removed from the
+program**: the core/CLI still supports `--flash-mode slow` and its deprecated alias
+`--allow-gateway-fallback`. It also includes the merged gateway-discovery/SSH-window
+robustness changes and the macOS UI fixes.
 
 **Support:** This is a free, independent project. If it helped you and you feel generous,
 you can [send a PayPal donation to @BimmerSLO](https://paypal.me/BimmerSLO). Thank you!
@@ -169,19 +169,17 @@ connection after 256 blocks. After the flash reset the app sends `31 01 10 10 01
 `31 01 10 0F` (RC_AAM), matching E-Sys and allowing the HU to leave the programming-mode
 F186 state and boot the app again.
 
-**Flash mode selector (v1.7.4):** the GUI offers **Slow flash** and **Fast flash**. **Slow
-flash** is selected by default and uses the legacy 4 KiB gateway path (about 21 minutes per EVFS flash; about 42 minutes for the full unlock);
-**Fast flash** uses the direct-HU listener. Only the transfer route differs: **the unlock
-pipeline needs a nonzero IPv4 address from DID `172A` for both modes**, because the
-post-flash temporary SSH window is reached over IP. If the HU reports `0.0.0.0`, the GUI
-shows NOT READY and `unlock` refuses **before any EVFS erase or write** regardless of the
-selected mode; configure DHCP/ICS or a DHCP server on the ENET adapter, reconnect, and
-confirm a nonzero `HU IP`. If Fast activation or listener opening fails with a valid IP, it
-also refuses before erase. A standalone `restore --flash-mode slow` remains available as
-emergency recovery without a HU IP. Issue #4 (HU IP `0.0.0.0`, debug-manager Signal 7)
-reached the slow gateway path and also recurred with v1.7.3 Slow flash while the IP was
-still zero. The CLI default remains `fast`; `--flash-mode slow` selects Slow flash and
-`--allow-gateway-fallback` is a deprecated alias for it.
+**GUI: Fast flash only (v1.7.5):** the two-option GUI selector has been removed.
+**Patch SWFL and unlock SSH** always uses **Fast flash**, the direct-HU listener. **Slow
+flash was not removed from the core:** the CLI still supports `--flash-mode slow` (the
+legacy 4 KiB gateway path, about 21 minutes per EVFS flash) and the deprecated alias
+`--allow-gateway-fallback`. The unlock pipeline needs a nonzero IPv4 address from DID
+`172A` in either mode, because the post-flash temporary SSH window is reached over IP. At
+`0.0.0.0` the GUI shows “Head unit is not connected to the ethernet. Check connections.
+Patch and unlock is not possible.” and keeps the button disabled; `unlock` refuses
+**before any EVFS erase or write**, while standalone `restore --flash-mode slow` remains
+available as emergency recovery without a HU IP. If direct activation or listener opening
+fails with a valid IP, the flash also refuses before erase.
 
 ### Coding backup and restore
 
