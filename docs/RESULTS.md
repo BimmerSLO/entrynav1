@@ -369,5 +369,24 @@ window after 64.6 s, passed root-window restore, completed the stock restore tra
   the window at launch. Tk 8.6.13 fixes it. The test runtime was rebuilt to Python 3.11.18
   with Tk 8.6.13; the GUI was rechecked under that runtime.
 
-Validation on this UI-only branch: **77 tests passed, 1 optional password-crypt test
+Validation after these three fixes: **77 tests passed, 1 optional password-crypt test
 skipped**. No vehicle-facing workflow code changed.
+
+## UI completion status and patch confirmation (2027-01-01)
+
+- **Bottom status line.** The line used to keep the in-progress "Unlocking… do not
+  disconnect power or ENET." message after the worker finished, and a successful HU read also
+  left its "Discovering gateway…" text behind. It now reports the operation outcome:
+  success (green), warning (amber), failure (red), cancellation, or no change. The warning
+  cases distinguish the final SVK check, final mode check and stock-SWFL restore. A failed
+  connection is no longer cleared by the connect worker's idle event.
+- **Patch confirmation.** Tk's native message box has platform-fixed button labels, so the
+  pre-patch confirmation showed generic OK/Cancel. It now uses a small themed modal dialog
+  with **Patch** and **Cancel** buttons. Return confirms, Escape or the window close button
+  cancels, and the dialog is centred over the main window.
+
+Validation on this UI-only branch: **83 tests passed, 1 optional password-crypt test
+skipped**, including new checks for the status mapping, event-handler behavior and dialog
+labels. A real-Tk smoke test confirmed the Patch/Cancel button labels and outcomes,
+Escape/window-close cancellation, and the status colours. No vehicle-facing workflow code
+changed.

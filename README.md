@@ -223,11 +223,16 @@ python ssh_exploiter.py --psdzdata C:\Data\psdzdata --ini entrynav1.ini
 
 On macOS, the app applies an explicit light palette to its classic Tk labels/text
 and window background, matching the `clam` ttk theme. This keeps the content readable
-when macOS is in Dark Mode; the native dialogs follow the system appearance.
+when macOS is in Dark Mode; the remaining native dialogs follow the system appearance.
 
 The macOS GUI also keeps sections 1–3 in a vertically scrollable pane on shorter
 windows, leaving the patch section and log fixed. The primary Connect and Unlock
 buttons use a larger bold platform font for easier clicking.
+
+The bottom status line reports the outcome of the last HU read or unlock attempt
+(success, warning, failure, cancellation, or no change) instead of leaving the
+in-progress message visible. The pre-patch confirmation is a themed modal dialog
+with **Patch** and **Cancel** buttons instead of the platform's generic OK button.
 
 **macOS runtime requirement:** use a Python built against **Tcl/Tk 8.6.13 or
 newer**. Tk 8.6.12 has an Aqua event-loop bug where buttons and entries can
