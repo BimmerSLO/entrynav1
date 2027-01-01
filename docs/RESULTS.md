@@ -344,3 +344,49 @@ pipeline completed the patched transfer (7,403 blocks / 1,237.0 s), opened the t
 window after 64.6 s, passed root-window restore, completed the stock restore transfer
 (7,403 blocks / 1,236.8 s), restored coding, returned 100A/100E to 0, and ended with the
 24-entry SVK identical to the initial snapshot (rc=0). All 77 tests pass.
+
+
+## macOS UI fixes (2027-01-01)
+
+- **Dark Mode contrast.** The `clam` ttk theme is light, but classic Tk labels were
+  inheriting the macOS Dark Mode system window background while several labels forced dark
+  foreground colours. The app now applies an explicit light palette to classic labels,
+  text and the window background; the log is white with dark text. Verified resolved colours
+  were `#dcdad5` for root/labels and `#ffffff`/`#111111` for the log, with no remaining
+  system-named classic colours.
+- **Log panel collapse.** A long post-connect status message could grow the patch section
+  and squeeze the flexible log row. Real-widget measurements gave a 2 px-high log at
+  1200×800 and a 1×1 log at the 1000×740 minimum. Sections 1–3 now scroll in a canvas;
+  the patch section, log and status line stay fixed. After the change the log stayed
+  96 px high and fully visible at 1200×890, 1200×800 and 1000×740, with mouse-wheel
+  scrolling over the upper pane.
+- **Primary button sizing.** The Connect and Unlock buttons use a bold platform-default
+  font with extra padding. Measured on the Mac theme branch: Connect 271×46 px and Unlock
+  241×46 px (previously standard flat `ttk.Button` sizing). Pointer hit-testing still
+  returns the buttons at all tested window sizes.
+- **Runtime requirement.** Tk 8.6.12 has a macOS Aqua bug where widgets can ignore clicks
+  until the window is refocused, especially after a message box or when the pointer is over
+  the window at launch. Tk 8.6.13 fixes it. The test runtime was rebuilt to Python 3.11.18
+  with Tk 8.6.13; the GUI was rechecked under that runtime.
+
+Validation after these three fixes: **77 tests passed, 1 optional password-crypt test
+skipped**. No vehicle-facing workflow code changed.
+
+## UI completion status and patch confirmation (2027-01-01)
+
+- **Bottom status line.** The line used to keep the in-progress "Unlocking… do not
+  disconnect power or ENET." message after the worker finished, and a successful HU read also
+  left its "Discovering gateway…" text behind. It now reports the operation outcome:
+  success (green), warning (amber), failure (red), cancellation, or no change. The warning
+  cases distinguish the final SVK check, final mode check and stock-SWFL restore. A failed
+  connection is no longer cleared by the connect worker's idle event.
+- **Patch confirmation.** Tk's native message box has platform-fixed button labels, so the
+  pre-patch confirmation showed generic OK/Cancel. It now uses a small themed modal dialog
+  with **Patch** and **Cancel** buttons. Return confirms, Escape or the window close button
+  cancels, and the dialog is centred over the main window.
+
+Validation on this UI-only branch at upstream v1.7.4: **85 tests passed, 1 optional password-crypt test
+skipped**, including new checks for the status mapping, event-handler behavior and dialog
+labels. A real-Tk smoke test confirmed the Patch/Cancel button labels and outcomes,
+Escape/window-close cancellation, and the status colours. No vehicle-facing workflow code
+changed.
