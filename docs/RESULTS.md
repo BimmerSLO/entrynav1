@@ -385,7 +385,7 @@ skipped**. No vehicle-facing workflow code changed.
   with **Patch** and **Cancel** buttons. Return confirms, Escape or the window close button
   cancels, and the dialog is centred over the main window.
 
-Validation on this UI-only branch: **83 tests passed, 1 optional password-crypt test
+Validation on this UI-only branch at upstream v1.7.4: **85 tests passed, 1 optional password-crypt test
 skipped**, including new checks for the status mapping, event-handler behavior and dialog
 labels. A real-Tk smoke test confirmed the Patch/Cancel button labels and outcomes,
 Escape/window-close cancellation, and the status colours. No vehicle-facing workflow code
