@@ -225,6 +225,22 @@ On macOS, the app applies an explicit light palette to its classic Tk labels/tex
 and window background, matching the `clam` ttk theme. This keeps the content readable
 when macOS is in Dark Mode; the native dialogs follow the system appearance.
 
+The macOS GUI also keeps sections 1–3 in a vertically scrollable pane on shorter
+windows, leaving the patch section and log fixed. The primary Connect and Unlock
+buttons use a larger bold platform font for easier clicking.
+
+**macOS runtime requirement:** use a Python built against **Tcl/Tk 8.6.13 or
+newer**. Tk 8.6.12 has an Aqua event-loop bug where buttons and entries can
+ignore clicks until the window regains focus, especially after a message box or
+when the pointer is over the window as it opens. Tk 8.6.13 and newer contain the
+fix. Check the version with:
+
+```sh
+python -c 'import tkinter as tk; r = tk.Tk(); print(r.tk.call("info", "patchlevel")); r.destroy()'
+```
+
+Use a current Python.org build or a conda-forge environment with `tk>=8.6.13`.
+
 Build its windowed EXE:
 
 ```powershell
