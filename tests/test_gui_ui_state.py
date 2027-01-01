@@ -46,7 +46,8 @@ class UnlockDialogTests(unittest.TestCase):
         kwargs = confirm.call_args.kwargs
         self.assertIs(args[0], app.root)
         self.assertEqual(args[1], gui.APP_NAME)
-        self.assertIn("full patch/unlock pipeline", args[2])
+        self.assertIn("Password matches the EVFS", args[2])
+        self.assertIn("Flash mode:", args[2])
         self.assertEqual(kwargs["confirm_text"], "Patch")
         self.assertEqual(kwargs["cancel_text"], "Cancel")
 
