@@ -310,3 +310,19 @@ Validation after the guard: all unit/flow/GUI tests pass. A complete live run on
 from the 24-entry CAFD-complete state with coding restore enabled still used the direct path,
 completed both 462-block transfers, restored stock SWFL, recreated CAFD, returned both modes
 to 0, and finished with 24 entries identical to the initial SVK (rc=0).
+
+## v1.7.3 — flash-mode selector (2027-01-01)
+
+The GUI now offers two radio buttons: **Slow flash** (default) and **Fast flash
+(experimental)**. Slow forces the legacy ~21-minute gateway flash path and needs no HU IP;
+Fast uses the direct listener and requires a nonzero IP. With Fast selected and HU IP
+`0.0.0.0`, the GUI shows NOT READY and disables unlock; switching to Slow enables it. The
+CLI exposes `--flash-mode slow|fast` (default fast); the earlier `--allow-gateway-fallback`
+is a deprecated alias for slow.
+
+Validation: 75 tests pass (including forced-slow, mode-switch and no-IP UI tests); a
+real-Tk smoke confirmed the radio states, and a complete live fast-mode pipeline rerun after
+this change returned `0` with the 24-entry SVK identical to the initial snapshot and final
+`100A`/`100E` modes both 0. The slow gateway path was exercised only through unit/mocked
+state checks in this round, not as a new 21-minute live run. The README preview was
+regenerated to show both flash-mode buttons.

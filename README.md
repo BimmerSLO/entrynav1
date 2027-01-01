@@ -7,14 +7,15 @@
 > patch/unlock. If the HU's BTLD or SWFL_00002465 versions do not match the selected PSdZData,
 > the tool refuses the patch. This tool is not a replacement for the I-Step / PSdZData update.
 
-**Windows downloads:** [GitHub Release v1.7.2](https://github.com/BimmerSLO/entrynav1/releases/tag/v1.7.2)
-— SSH Exploiter only (EXE, launcher, ZIP and SHA-256 checksums). v1.7.2 makes the direct-HU
-path fail closed: a nonzero HU IPv4 address is required, and unlock/restore now stop before
-any EVFS erase if DID `172A` reports `0.0.0.0` or direct activation fails. The old slow
-gateway fallback is opt-in only through the new `--allow-gateway-fallback` flag.
-It includes v1.7.1's checked-by-default coding restore, CAFD-missing warning/uncheck, and
-SSH-open confirmation, plus v1.7.0's integrated unlock pipeline. It builds on v1.6.0 and
-earlier releases.
+**Windows downloads:** [GitHub Release v1.7.3](https://github.com/BimmerSLO/entrynav1/releases/tag/v1.7.3)
+— SSH Exploiter only (EXE, launcher, ZIP and SHA-256 checksums). v1.7.3 adds a GUI **Flash
+mode** selector with two buttons: **Slow flash** (default, legacy gateway path, about
+21 minutes) and **Fast flash (experimental)** (direct-HU path, requires a nonzero HU IP).
+The same choice is available in the CLI as `--flash-mode slow|fast`;
+`--allow-gateway-fallback` is a deprecated alias for `--flash-mode slow`.
+It includes v1.7.2's fail-closed HU-IP guard, v1.7.1's checked-by-default coding restore,
+CAFD-missing warning/uncheck and SSH-open confirmation, plus v1.7.0's integrated unlock
+pipeline. It builds on v1.6.0 and earlier releases.
 
 **Support:** This is a free, independent project. If it helped you and you feel generous,
 you can [send a PayPal donation to @BimmerSLO](https://paypal.me/BimmerSLO). Thank you!
@@ -44,7 +45,8 @@ prompt. It reads the root password hash from the stock EVFS.
 > modes at `0`, and the final 24-entry SVK was identical to the CAFD-complete starting
 > snapshot. The pipeline's SSH-open confirmation callback was exercised; the Tk dialogs
 > themselves were not part of the live run.
-> The same full pipeline was rerun successfully after the v1.7.2 fail-closed IP guard on 2027-01-01.
+> The same full pipeline was rerun successfully after the v1.7.2 fail-closed IP guard and
+> after the v1.7.3 flash-mode selector change on 2027-01-01.
 > The 010_006_019, 130_008_003, 130_009_004 and 130_016_001 patches are built offline and
 > hash-verified but have **not been flashed on a unit**. This is not a supported BMW
 > procedure. Use only on your own bench hardware, with a tested E‑Sys / stock-SWFL recovery
@@ -166,14 +168,17 @@ connection after 256 blocks. After the flash reset the app sends `31 01 10 10 01
 `31 01 10 0F` (RC_AAM), matching E-Sys and allowing the HU to leave the programming-mode
 F186 state and boot the app again.
 
-**v1.7.2 fail-closed guard:** direct-HU transfer requires a nonzero IPv4 address from DID
-`172A`. If the HU reports `0.0.0.0`, the app shows NOT READY, and `unlock`/`restore` refuse
-**before any EVFS erase or write**. Configure DHCP/ICS or a DHCP server on the ENET adapter so
-the HU receives an address, reconnect, and confirm the nonzero `HU IP` before retrying.
-If activation or listener opening fails with a valid IP, the app also refuses rather than
-falling back. The old ~21-minute gateway path is available only by explicitly passing
-`--allow-gateway-fallback` and is not the validated path. This guard addresses the fallback
-state reported in issue #4 (HU IP `0.0.0.0`, debug-manager Signal 7 after gateway flash).
+**Flash mode selector (v1.7.3):** the GUI offers **Slow flash** and **Fast flash
+(experimental)**. **Slow flash** is selected by default and always uses the legacy 4 KiB
+gateway path (about 21 minutes); it does not require an HU IP. **Fast flash (experimental)**
+uses the direct-HU listener and requires a nonzero IPv4 address from DID `172A`. If the HU
+reports `0.0.0.0` while Fast is selected, the app shows NOT READY, and `unlock`/`restore`
+refuse **before any EVFS erase or write**; configure DHCP/ICS or a DHCP server on the ENET
+adapter, reconnect, and confirm a nonzero `HU IP`. If Fast activation or listener opening
+fails with a valid IP, it also refuses before erase. Issue #4 (HU IP `0.0.0.0`,
+debug-manager Signal 7) had used the slow gateway path. The CLI default remains `fast`;
+`--flash-mode slow` selects Slow flash and `--allow-gateway-fallback` is a deprecated alias
+for it.
 
 ### Coding backup and restore
 
@@ -332,9 +337,9 @@ python entrynav1_ssh_unlock.py restore ... --stock-swfl ... --l3-key ...
 `ENTRYNAV1_SSH_PASSWORD`/`--password-file`. If TCP 22 is already open, it notifies and asks
 whether to continue anyway; declining makes no changes. `--force-reflash` skips that
 confirmation, and non-interactive `--yes` counts as consent.
-`unlock` and `restore` also require a nonzero HU IP for the direct path; if `HU IP` is
-`0.0.0.0` they stop before the erase. `--allow-gateway-fallback` is an explicit advanced
-opt-in to the old gateway transfer path and is not recommended.
+`unlock` and `restore` default to fast flash and require a nonzero HU IP; if `HU IP` is
+`0.0.0.0` they stop before the erase. Use `--flash-mode slow` to force the legacy gateway
+path (~21 minutes). `--allow-gateway-fallback` is a deprecated alias for slow mode.
 `unlock` and `restore` read this car's 13-byte F15A fingerprint from the F101 header
 automatically. If the car does not return it, pass the value explicitly with
 `--f15a`; the tool will not fall back to another car's captured value. Other
