@@ -100,9 +100,10 @@ class WorkerCaptureTests(unittest.TestCase):
         while not app.events.empty():
             events.append(app.events.get_nowait())
         done = [e for e in events if e[0] == "unlock_done"][-1]
-        self.assertEqual(len(done), 8)
+        self.assertEqual(len(done), 9)
         self.assertIs(done[6], files)
         self.assertIsNone(done[7])
+        self.assertIsNone(done[8])
         self.assertEqual(done[1], 0)
         cap.start.assert_called_once()
         cap.stop.assert_called_once()

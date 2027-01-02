@@ -23,10 +23,32 @@ combination. It reads the root crypt hash from the stock EVFS and checks the pas
 `passlib` before enabling any patch/flash. It does not write key values or the password to
 logs or into the repository.
 
-If **Restore coding afterwards** is selected, the coding blocks read from the
-HU are saved locally under `<work_dir>/coding_backups/`. Coding data is vehicle-specific and
-may contain configuration details; keep those JSON backups private and never commit or post
-them. They contain no password, but they are not redacted.
+The integrated pipeline always saves the UDS coding blocks read from the HU under
+`<work_dir>/coding_backups/`; **Restore coding afterwards** controls whether they are written
+back. Coding data is vehicle-specific and may contain configuration details; keep those JSON
+backups private and never commit or post them. They contain no password, but they are not
+redacted.
+
+The fork's separate complete backup (`[coding] keys`, `[coding] backup_dir`) saves NCD/CPS,
+the six reconstructed `/coding` files, F101/F15A metadata and a manifest with `0700`
+directories and `0600` files. It contains the VIN and vehicle coding and is required before a
+`130.026.001` unlock. Keep it out of Git and copy it to encrypted off-device storage. The
+coding-key JSON is private key material; configure its path in the local INI or
+`F31_CODING_KEYS`.
+
+At the first patched-EVFS root window, before the root script writes `04 86`, the original
+`/var/opt/firewall/switch` state (exact bytes/mode or absent) is saved in a private JSON
+snapshot under `switch_backup_dir`. This snapshot contains a VIN hash. It never contains the
+root password or debug-manager bytes. A rerun reuses only a VIN-matched saved snapshot and
+refuses ambiguous different originals. `restore-switch` normally ends debug SSH at the next
+boot.
+
+The v1.7.8 GUI run logs add two more private artefacts. Each unlock attempt saves a regular
+text log (the visible GUI log, including VIN, LAN addresses and diagnostic/path details) and,
+when Wireshark/Npcap `dumpcap` is available, a `.pcapng` packet trace of the HSFZ/EVFS, SSH
+and DHCP traffic. A complete trace can be tens of MB and includes flash payloads. Keep both
+local and private, and set `ENTRYNAV1_LOG_DIR` to a private location if needed. Review and
+redact them before sharing; never attach an unreviewed log or capture to a public issue.
 
 For automation, the password is passed to the local PuTTY `plink.exe`/`pscp.exe` process via
 its `-pw` option, so it is visible to a local process-list viewer while a command runs. It is
@@ -34,5 +56,10 @@ not written to a file by this tool. If that is a concern, run the tool on a sing
 PC. On a hardened system, use a local PuTTY session with Pageant/auth instead of the password
 options after modifying the wrapper.
 
-Do not post your `l3_*.py`, passwords, full SVK dumps, VIN-coded diagnostic logs or BMW
-firmware in issues. SVK inventories and error messages are usually enough for support.
+The fork's additional complete-backup gate, voltage gate and switch snapshots are covered by
+offline tests. The complete backup and separate `/coding` restore helper ran end-to-end on a
+vehicle on 2027-01-01; the optional `restore-switch` step has not been run live. Upstream
+reports the integrated stock-SWFL/coding/SVK pipeline live-verified on the bench. Do not post
+your `l3_*.py`, `coding_keys.json`, passwords, full SVK dumps, complete coding backups,
+switch snapshots, VIN-coded diagnostic logs, Wireshark traces or BMW firmware in issues.
+SVK inventories and error messages are usually enough for support.

@@ -35,6 +35,44 @@ class GuiCafdTest(unittest.TestCase):
         self.assertFalse(gui.svk_has_cafd({"entries": [(0x08, 0x2465, (130, 26, 1))]}))
         self.assertFalse(gui.svk_has_cafd({}))
 
+    def test_pipeline_follow_up_always_reminds_to_restore_switch(self):
+        gated = gui.pipeline_follow_up("130_026_001")
+        self.assertIn("complete NCD/CPS + /coding backup", gated)
+        completed = gui.pipeline_follow_up("130_026_001", coding_restore_pending=False)
+        self.assertNotIn("complete NCD/CPS + /coding backup", completed)
+        self.assertIn("restore-switch", completed)
+        for version in ("130_026_001", "130_016_001", None):
+            note = gui.pipeline_follow_up(version)
+            self.assertIn("restore-switch", note)
+            self.assertIn("E-Sys or a full flash does not undo the debug switch", note)
+            self.assertIn("Optional final step", note)
+            self.assertIn("keep debug SSH open", note)
+            self.assertNotIn("upstream", note.lower())
+            self.assertNotIn("integrated pipeline", note.lower())
+        self.assertNotIn("complete NCD/CPS + /coding backup",
+                         gui.pipeline_follow_up("130_016_001"))
+
+    def test_unlock_confirmation_reminds_ignition_and_charger(self):
+        text = gui.unlock_confirmation_text("DES crypt")
+        self.assertIn("IGNITION ON", text)
+        self.assertIn("CHARGER CONNECTED", text)
+        self.assertIn("cannot be detected automatically", text)
+        self.assertIn("DES crypt", text)
+        self.assertIn("Flash mode: Fast flash", text)
+        self.assertNotIn("restores the complete NCD/CPS", text)
+        restored = gui.unlock_confirmation_text("DES crypt", complete_restore=True)
+        self.assertIn("restores the complete NCD/CPS", restored)
+        self.assertIn("checks the six files under /coding", restored)
+
+    def test_complete_backup_note_distinguishes_vehicle_coding_from_six_files(self):
+        self.assertIn("six files under /coding", gui.COMPLETE_BACKUP_NOTE)
+        self.assertIn("After the pipeline succeeds", gui.COMPLETE_BACKUP_NOTE)
+        self.assertIn("also restores this complete backup", gui.COMPLETE_BACKUP_NOTE)
+        self.assertIn("Keep Restore coding afterwards checked", gui.COMPLETE_BACKUP_NOTE)
+        self.assertIn("pipeline's vehicle-coding restore", gui.COMPLETE_BACKUP_NOTE)
+        self.assertNotIn("separate from", gui.COMPLETE_BACKUP_NOTE)
+        self.assertNotIn("upstream", gui.COMPLETE_BACKUP_NOTE.lower())
+
     def test_no_cafd_warns_unchecks_once_and_can_reenable(self):
         app = self.make_app()
         without_cafd = {"entries": [(0x08, 0x2465, (130, 26, 1))]}
@@ -72,7 +110,7 @@ class GuiCafdTest(unittest.TestCase):
         app.ready_var = Var("")
         for name in ("ready_label", "unlock_btn", "connect_btn", "report_btn", "browse_btn",
                      "restore_coding_chk", "swfl_btn", "esys_entry", "esys_btn", "scan_btn",
-                     "choose_ini_btn", "clear_ini_btn", "psdz_entry"):
+                     "choose_ini_btn", "clear_ini_btn", "psdz_entry", "backup_btn"):
             setattr(app, name, mock.MagicMock())
         app._update_ready()
         self.assertIn("already open", app.ready_var.get())
@@ -89,11 +127,60 @@ class GuiCafdTest(unittest.TestCase):
         app.ready_var = Var("")
         for name in ("ready_label", "unlock_btn", "connect_btn", "report_btn", "browse_btn",
                      "restore_coding_chk", "swfl_btn", "esys_entry", "esys_btn", "scan_btn",
-                     "choose_ini_btn", "clear_ini_btn", "psdz_entry"):
+                     "choose_ini_btn", "clear_ini_btn", "psdz_entry", "backup_btn"):
             setattr(app, name, mock.MagicMock())
         app._update_ready()
         self.assertIn("not connected to the ethernet", app.ready_var.get())
         app.unlock_btn.configure.assert_called_with(state="disabled")
+
+    def test_complete_backup_gate_blocks_until_verified(self):
+        app = self.make_app(cafd_available=True)
+        app.busy = False
+        app.scan = {"mode": "psdzdata"}
+        app.cfg = object()
+        app.coding_backup_path = None
+        app.coding_backup_var = Var("")
+        app.coding_backup_label = mock.MagicMock()
+        app.result = {
+            "success": True, "match_error": None, "password_verified": True,
+            "evfs_ver": "130_026_001",
+            "info": {"ssh_open": False, "ip": "169.254.63.78"},
+        }
+        app.ready_var = Var("")
+        for name in ("ready_label", "unlock_btn", "connect_btn", "report_btn", "browse_btn",
+                     "restore_coding_chk", "swfl_btn", "esys_entry", "esys_btn", "scan_btn",
+                     "choose_ini_btn", "clear_ini_btn", "psdz_entry", "backup_btn"):
+            setattr(app, name, mock.MagicMock())
+        app._update_ready()
+        self.assertIn("complete NCD/CPS + /coding backup", app.ready_var.get())
+        app.unlock_btn.configure.assert_called_with(state="disabled")
+        app.coding_backup_path = "/tmp/complete-coding-backup"
+        app._update_ready()
+        app.unlock_btn.configure.assert_called_with(state="normal")
+
+    def test_complete_backup_gate_precedes_ssh_open_rerun_readiness(self):
+        app = self.make_app(cafd_available=True)
+        app.busy = False
+        app.scan = {"mode": "psdzdata"}
+        app.cfg = object()
+        app.coding_backup_path = None
+        app.result = {
+            "success": True, "match_error": None, "password_verified": True,
+            "evfs_ver": "130_026_001",
+            "info": {"ssh_open": True, "ip": "169.254.63.78"},
+        }
+        app.ready_var = Var("")
+        for name in ("ready_label", "unlock_btn", "connect_btn", "report_btn", "browse_btn",
+                     "restore_coding_chk", "swfl_btn", "esys_entry", "esys_btn", "scan_btn",
+                     "choose_ini_btn", "clear_ini_btn", "psdz_entry", "backup_btn"):
+            setattr(app, name, mock.MagicMock())
+        app._update_ready()
+        self.assertIn("complete NCD/CPS + /coding backup", app.ready_var.get())
+        app.unlock_btn.configure.assert_called_with(state="disabled")
+        app.coding_backup_path = "/tmp/complete-coding-backup"
+        app._update_ready()
+        self.assertIn("already open", app.ready_var.get())
+        app.unlock_btn.configure.assert_called_with(state="normal")
 
     def test_fast_flash_with_valid_hu_ip_is_ready(self):
         app = self.make_app(cafd_available=True)
@@ -105,7 +192,7 @@ class GuiCafdTest(unittest.TestCase):
         app.ready_var = Var("")
         for name in ("ready_label", "unlock_btn", "connect_btn", "report_btn", "browse_btn",
                      "restore_coding_chk", "swfl_btn", "esys_entry", "esys_btn", "scan_btn",
-                     "choose_ini_btn", "clear_ini_btn", "psdz_entry"):
+                     "choose_ini_btn", "clear_ini_btn", "psdz_entry", "backup_btn"):
             setattr(app, name, mock.MagicMock())
         app._update_ready()
         self.assertIn("Ready: EVFS matches", app.ready_var.get())

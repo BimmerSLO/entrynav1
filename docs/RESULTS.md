@@ -311,13 +311,111 @@ from the 24-entry CAFD-complete state with coding restore enabled still used the
 completed both 462-block transfers, restored stock SWFL, recreated CAFD, returned both modes
 to 0, and finished with 24 entries identical to the initial SVK (rc=0).
 
+## Flash-safety rebase onto v1.7.2 (fork branch, 2027-01-01)
+
+The safety branch was rebuilt from upstream `0493ef1` (v1.7.2) rather than merged from
+the older F15A-only base. The upstream integrated pipeline remains authoritative:
+
+- automatic stock `SWFL_00002465` restore after the debug stage;
+- default CAFD coding restore with the no-CAFD guard;
+- required direct-HU fast transfer with a nonzero HU IPv4 address;
+- fail-closed refusal before any EVFS erase/write when the HU reports `0.0.0.0` or direct
+  activation fails; the old gateway path is only an explicit `--allow-gateway-fallback`
+  opt-in;
+- safe 4 KiB original-page root-window restore;
+- pre-reset flash-mode restoration and post-coding `100A`/`100E` mode audit;
+- final full SVK comparison against the initial snapshot (exit code 8 on mismatch).
+
+The offline tests were adapted to the new pipeline while keeping all of those behaviours.
+This fork adds only the guards around it:
+
+- for `130.026.001`, a verified complete NCD/CPS + `/coding` backup for the connected VIN is
+  required before erase (GUI unlock button disabled otherwise; CLI `--coding-backup`);
+- L3 key self-test and two DME-voltage readings (`13.0 V` default) before flash;
+- private capture of the original `/var/opt/firewall/switch` in the new page-based root
+  window, before `04 86` is written; VIN-matched snapshot reuse for an SSH-open rerun and
+  explicit `restore-switch` for the final unwind;
+- a recovery-only `cleanup` command. The old automatic post-reset cleanup is intentionally
+  not called because upstream now clears flash preconditions before every reset and audits
+  both mode fields at the end.
+
+The upstream raw coding backup/restore remains unchanged and is made automatically. It writes
+the UDS coding blocks and verifies SVK, not the six reconstructed files under `/coding`. The
+complete helper under `entrynav1_ncd_coding.py` / `entrynav1_coding_backup_restore.py` remains
+available for that filesystem layer and for private-key NCD signature validation. It is
+currently limited to the `130.026.001` baseline. Its restore wrapper has since been run
+end-to-end on a vehicle; see the live-validation section at the end of this file.
+
+Offline verification on this branch: **138 tests passed, 1 optional password-crypt test
+skipped**, using the full PSdZData, all five stock SWFLs and the private E-Sys
+`resource.jar`. The Tk app was smoke-tested for the new unlock gate: unlock was disabled with
+no complete backup, then a synthetic complete backup for the matching VIN was created,
+selected and verified, enabling unlock; the upstream coding-restore checkbox remained
+checked by default. No live vehicle test was performed.
+
+## Final-step reminders (fork branch, 2027-01-01)
+
+The unlock-success popup in SSH Exploiter and the complete coding helper's `RESTORE OK`
+output now remind the operator to restore the original `/var/opt/firewall/switch` after the
+HMI check and any fallback E-Sys work. They explain that an E-Sys or full flash does not undo
+the debug switch or restore the original SSH/firewall state. The reminder covers every EVFS
+profile; the helper reminder follows its existing final-step path. This is notice-only:
+`restore-switch` remains a separate explicit command, and the helper does not modify the
+switch.
+
+The firewall rule is generated at boot by `debug_mode_manager` from the persistent switch;
+it is not a separate persistent ruleset to copy back. `/var` is outside EVFS and persists
+across EVFS flashes and E-Sys coding, so flashing factory firmware alone can leave debug SSH
+enabled.
+
+Offline verification on this branch: **138 tests passed, 1 optional password-crypt test
+skipped**, using the full PSdZData, all five stock SWFLs and the private E-Sys
+`resource.jar`. The new tests cover the GUI reminder for gated and non-gated EVFS profiles
+and the helper's final-step reminder text. No live vehicle test was performed.
+
+## Ignition-on reminder (fork branch, 2027-01-01)
+
+The GUI now labels both the "Connect to vehicle and read HU" and "Patch and unlock"
+sections as requiring ignition ON (and the charger connected for patch/unlock). The
+pre-flash confirmation repeats that ignition is ON and the charger is connected and states
+that the app cannot detect ignition state. Both CLI confirmation paths (`unlock` and
+`restore`) print the same reminder before the erase; it is printed even when `--yes`
+suppresses the prompt.
+
+This is an operator reminder, not a new electrical check. The two-reading DME voltage gate
+still verifies charger voltage before erase, and the existing block on the GUI's additional
+backup/coding gates is unchanged. There is no separate ignition-state DID check in this
+change.
+
+Offline verification on this branch: **141 tests passed, 1 optional password-crypt test
+skipped**, using the full PSdZData, all five stock SWFLs and the private E-Sys
+`resource.jar`. The new tests cover the GUI confirmation reminder, the CLI unlock reminder
+and the shared reminder text. No live vehicle test was performed.
+
+## Clearer backup note (fork branch, 2027-01-01)
+
+The action section's note previously said the complete backup "is separate from the upstream
+pipeline's UDS coding restore", which did not explain what either path actually covers. It
+now reads:
+
+> Before unlocking 130.026.001, click the **Back up NCD/CPS + /coding…** button. Keep Restore
+> coding afterwards checked: that restores the vehicle coding, but it does not restore the six
+> files under `/coding`. Restore this backup afterwards to recover those files.
+
+The similar "integrated pipeline restores the UDS coding blocks and SVK" follow-up and the
+non-130.026.001 status text were also simplified so the GUI does not require the user to know
+about upstream internals. Developer documentation still describes the protocol details.
+
+Offline suite: **142 tests passed, 1 optional password-crypt test skipped**.
+
 ## v1.7.3 — flash-mode selector (2027-01-01)
 
-The GUI now offers two radio buttons: **Slow flash** (default) and **Fast flash**. Slow
-forces the legacy gateway flash path (~21 minutes per EVFS flash); Fast uses the direct listener.
-v1.7.3 incorrectly allowed Slow at HU IP `0.0.0.0`; v1.7.4 corrected this because the
-post-flash SSH window needs an IP for both modes. The CLI exposes `--flash-mode slow|fast`
-(default fast); the earlier `--allow-gateway-fallback` is a deprecated alias for slow.
+The GUI now offers two radio buttons: **Slow flash** and **Fast flash**. Upstream defaults the
+GUI to Slow; this fork preselects Fast and keeps Slow as an explicit choice. Slow forces the
+legacy gateway flash path; Fast uses the direct listener. v1.7.3 incorrectly allowed Slow at
+HU IP `0.0.0.0`; v1.7.4 corrected this because the post-flash SSH window needs an IP for
+both modes. The CLI exposes `--flash-mode slow|fast` (default fast); the earlier
+`--allow-gateway-fallback` is a deprecated alias for slow.
 
 Validation: 75 tests pass (including forced-slow, mode-switch and no-IP UI tests); a
 real-Tk smoke confirmed the radio states, and a complete live fast-mode pipeline rerun after
@@ -474,3 +572,179 @@ SVK identical. It produced:
   reports HSFZ TCP data/SSH/DHCP/ARP, selected interface **Ethernet 2 (#5)**.
 
 v1.7.8 validation: **100 tests pass (1 skipped)**, `ruff check --select F` is clean.
+
+## v1.7.3 integration in the safety fork (2027-01-01)
+
+The safety branch originally merged upstream `32c540d` (v1.7.3) on top of its v1.7.2-based
+work. This was the state before the v1.7.4 rebase described below. The fork deliberately
+preselects **Fast flash** in the GUI; upstream v1.7.3 defaulted the GUI to Slow. At that
+stage Fast required a nonzero HU IP while Slow did not; v1.7.4 corrected that because the
+post-flash SSH window needs an IP for either mode. The CLI default remains `fast`;
+`--allow-gateway-fallback` remains a deprecated alias for slow mode.
+
+The complete-backup gate for `130.026.001`, voltage/L3 gates, switch snapshot/restore and
+final-step reminder continue to apply in both modes. The real-Tk smoke test confirmed the
+Fast default and the backup gate remaining active; the v1.7.3 Slow-without-IP allowance was
+removed by the v1.7.4 rebase.
+
+At that stage, offline verification on this branch: **146 tests passed, 1 optional
+password-crypt test skipped**, using the full PSdZData, all five stock SWFLs and the private E-Sys
+`resource.jar`. Upstream reports a live fast-mode pipeline rerun after the v1.7.3 selector
+change. This fork's combined workflow has since been validated on a vehicle; see below.
+
+## Live validation of the safety fork (2027-01-01)
+
+The fork's vehicle-facing safety workflow was tested live on a unit with BTLD `00001ABA`
+and EVFS `SWFL_00002465_130_026_001`.
+
+The observed flow was:
+
+- The app read the HU with all 24 SVK entries and CAFD present, and kept unlock disabled
+  until the complete NCD/CPS + `/coding` backup was created and verified. The backup captured
+  8 NCD groups, CPS and all six `/coding` files with a valid NCD signature.
+- The L3 self-test and both DME voltage readings passed before erase. Fast flash selected by
+  default: the direct-HU listener came up, and both patched-EVFS and stock-EVFS transfers
+  completed in about 28 seconds each.
+- The original `/var` switch snapshot was captured and the original debug-manager page was
+  restored before writing the temporary debug switch. The pipeline then restored stock
+  `SWFL_00002465`, restored the UDS coding blocks with matching readback, returned `100A` and
+  `100E` to normal, and finished with the final SVK identical to the initial snapshot.
+- The separate complete helper restore ran after the pipeline while debug SSH was still
+  enabled. It wrote NCD/CPS, uploaded all six `/coding` files, and verified CAFD presence,
+  the NCD signature, matching NCD groups and CPS, byte-identical `/coding` files and
+  `HMI.service` active before printing `RESTORE OK`.
+
+The debug switch remained `04 86` and SSH remained open after the helper, as intended. The
+optional step 6 `restore-switch` run to close debug SSH and return to the original
+SSH/firewall state was not part of this validation and remains an explicit operator action.
+
+At the time of the live run, offline verification was **146 tests passed, 1 optional
+password-crypt test skipped**.
+
+## v1.7.4 integration in the safety fork (2027-01-01)
+
+The safety branch was rebased onto upstream `fc8086c` (v1.7.4). This adopted the corrected
+HU-IP rule: the unlock pipeline now requires a nonzero HU IP in both Slow and Fast modes,
+because the post-flash SSH window is reached over IP. If the HU reports `0.0.0.0`, the GUI
+shows NOT READY and unlock refuses before erase regardless of the selected mode. A
+standalone `restore --flash-mode slow` remains available for emergency stock-EVFS recovery
+without an IP. At that stage the GUI label was simply **Fast flash**, this fork still
+preselected **Fast flash** while upstream defaulted the GUI to Slow, and the version string
+was `1.7.4-safety`. Upstream v1.7.5 later removed the GUI selector entirely.
+
+The complete-backup gate for `130.026.001`, L3/voltage gates, switch snapshots and optional
+`restore-switch` final step remain in place in both modes. The safety gates run after the
+HU-IP check in the unlock pipeline. The previous live validation used the v1.7.3-based
+combination with Fast flash and a valid HU IP; the v1.7.4 Slow-mode guard was live-validated
+upstream. This fork's rebased commit has not yet been re-run on the vehicle.
+
+Offline verification on this safety branch after the v1.7.4 rebase: **148 tests passed, 1
+optional password-crypt test skipped**, using the full PSdZData, all five stock SWFLs and the
+private E-Sys `resource.jar`.
+
+## Sync with merged upstream PRs #5 and #6 (2027-01-01)
+
+Upstream subsequently merged PR #5 (the macOS UI fixes, merge `0317afa`) and PR #6 (gateway
+discovery and SSH-window detection robustness, merge `0e76076`). The safety branch was
+rebased onto that updated `main`, so those two sets of changes now come from upstream rather
+than fork feature branches. The safety additions remain the only difference from upstream
+`main`.
+
+The complete-backup gate, L3/voltage gates, switch snapshot/restore and optional
+`restore-switch` final step still apply. The earlier live validation was on the v1.7.3-based
+combination and the optional switch-restore step has still not been run; this rebased
+combination has not yet been re-run on the vehicle.
+
+Offline verification after this upstream sync: **156 tests passed, 1 optional password-crypt
+test skipped**, using the full PSdZData, all five stock SWFLs and the private E-Sys
+`resource.jar`.
+
+## v1.7.5 integration in the safety fork (2027-01-01)
+
+The safety branch was rebased onto upstream `f0c7990` (v1.7.5). Upstream removed the
+two-option GUI flash selector: **Patch SWFL and unlock SSH** now always uses **Fast flash**.
+Slow flash remains available in the core and CLI. At HU IP `0.0.0.0` the GUI shows the
+ethernet-connection popup and disables unlock, and the CLI still refuses before erase.
+
+The complete-backup gate for `130.026.001`, L3/voltage gates, switch snapshot/restore and
+optional `restore-switch` final step remain in place. The fork version string is
+`1.7.5-safety`. The previous live validation was on the v1.7.3-based combination; this
+v1.7.5-based combination has not yet been re-run on the vehicle. The complete helper remains
+limited to the `130.026.001` baseline.
+
+Offline verification on this safety branch after the v1.7.5 rebase: **156 tests passed, 1
+optional password-crypt test skipped**, using the full PSdZData, all five stock SWFLs and the
+private E-Sys `resource.jar`.
+
+## v1.7.6 integration in the safety fork (2027-01-01)
+
+The safety branch was rebased onto upstream `d30e2f9` (v1.7.6). This adopts the fixed
+2,043-byte UBIFS data node for the `130.026.001` EVFS patch (the 16-byte stub version) and
+the hard SSH-open block: the GUI reports “SSH is already unlocked. Patch not possible” and
+disables patching, and `unlock` refuses with code 2 before any changes. The visual order of
+the GUI readiness checks puts that hard block ahead of the complete-backup gate.
+Upstream v1.7.7 later replaced that hard block with the confirmation described in the
+v1.7.8 integration section below.
+
+The complete-backup gate, L3/voltage gates, switch snapshot/restore and optional
+`restore-switch` final step remain in place. The fork version string is `1.7.6-safety`.
+Upstream reports a successful locked-unit run with the new 2,043-byte node. The earlier live
+validation on this fork used the v1.7.3-based combination and the older patch layout, so the
+v1.7.6-based safety branch has not yet been re-run on the vehicle. The complete helper
+remains limited to the `130.026.001` baseline.
+
+Offline verification on this safety branch after the v1.7.6 rebase: **154 tests passed, 1
+optional password-crypt test skipped**, using the full PSdZData, all five stock SWFLs and the
+private E-Sys `resource.jar`.
+
+## v1.7.8 integration in the safety fork (2027-01-02)
+
+The safety branch was rebased onto upstream `3cdb04b` (v1.7.8), which includes v1.7.7's
+SSH-open warning/confirmation and v1.7.8's per-run logging. This supersedes the v1.7.6 hard
+block: an already-open port 22 now produces the explicit “Do you really want to continue
+anyway?” choice; No aborts before any change, and Yes runs the pipeline. The CLI uses the
+same prompt, with `--force-reflash` or non-interactive `--yes` as explicit consent.
+
+The fork's complete-backup gate still applies before the SSH-open rerun readiness. For
+`130.026.001`, the GUI keeps Patch SWFL and unlock disabled until a verified complete
+NCD/CPS + `/coding` backup exists; only then does it show the SSH-open message and enable
+the confirmation flow. VIN-matched original switch snapshots can again be reused on an
+SSH-open rerun, as well as by the `root-window` recovery path. The fork version string is
+`1.7.8-safety`.
+
+v1.7.8 adds a timestamped regular log and optional Wireshark/Npcap `.pcapng` capture per GUI
+unlock attempt. These files contain the VIN, LAN addresses and diagnostic/flash payloads;
+keep them private. A missing dumpcap does not block the unlock and the regular log is still
+saved.
+
+Offline verification on this safety branch after the v1.7.8 rebase: **171 tests passed, 1
+optional password-crypt test skipped**, using the full PSdZData, all five stock SWFLs and the
+private E-Sys `resource.jar`.
+
+## GUI post-pipeline complete coding restore (v1.7.8 integration, 2027-01-02)
+
+For `130.026.001`, SSH Exploiter now chains the complete helper restore after the existing
+unlock pipeline returns success with `pipeline_status == "ok"` and a verified complete
+backup. The app stays busy and reports the restoring phase; the final success dialog is
+shown only after the helper verifies the six `/coding` files, CAFD, NCD/CPS and
+`HMI.service` active.
+
+If the helper stage fails, the GUI warns, keeps debug SSH open and the verified backup
+intact, and tells the operator to retry the helper rather than flash again. The ready state
+also reports the helper failure, points to the manual retry and keeps another flash
+disabled. The optional original-switch restore remains separate. The helper accepts the
+GUI's already-verified root password in-process and uses a route-derived local IPv4; its
+CLI remains unchanged for manual recovery.
+
+Since v1.7.7, an otherwise successful run that leaves debug SSH open shows the
+SSH-open readiness message and asks for confirmation before another patch. The
+helper-failure guard is separate and keeps another patch disabled while it is active. The
+complete helper remains limited to the `130.026.001` baseline.
+
+The v1.7.8 per-run text log and optional Wireshark capture cover both the upstream pipeline
+and the automatic helper restore: the capture starts before `cmd_unlock` and stops only
+after the complete restore returns. The UI then saves the regular log and announces the
+pair after the final result.
+
+Offline verification on this v1.7.8-based follow-up: **190 tests passed, 1 optional
+password-crypt test skipped**. The new GUI finalization has not yet been run on a vehicle.
