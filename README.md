@@ -7,14 +7,13 @@
 > patch/unlock. If the HU's BTLD or SWFL_00002465 versions do not match the selected PSdZData,
 > the tool refuses the patch. This tool is not a replacement for the I-Step / PSdZData update.
 
-**Windows downloads:** [GitHub Release v1.7.7](https://github.com/BimmerSLO/entrynav1/releases/tag/v1.7.7)
-— SSH Exploiter only (EXE, launcher, ZIP and SHA-256 checksums). v1.7.7 restores the
-SSH-already-open warning with an explicit choice: the GUI asks **“SSH is already open at
-<IP>. Do you really want to continue anyway? Continuing will erase and reflash the EVFS
-again and run the full unlock pipeline.”** Answering **No** leaves the unit unchanged;
-answering **Yes** lets the patch run. The v1.7.6 130_026_001 patch remains: a 16-byte stub
-(`mov r0,#0; bx lr; nop; nop`) recompresses to the original **2,043-byte** UBIFS node.
-The Fast-only GUI, zero-IP popup, CLI Slow flash and macOS UI fixes are included.
+**Windows downloads:** [GitHub Release v1.7.8](https://github.com/BimmerSLO/entrynav1/releases/tag/v1.7.8)
+— SSH Exploiter only (EXE, launcher, ZIP and SHA-256 checksums). v1.7.8 adds per-run
+dual logging: when **Patch SWFL and unlock SSH** finishes, the app saves the ordinary text
+log and a Wireshark-readable `.pcapng` packet trace under `Documents\SSH Exploiter Logs\`
+and shows both paths. Packet capture uses Wireshark's `dumpcap`/Npcap and is optional.
+The v1.7.7 SSH-open warning with the explicit **“Do you really want to continue anyway?”**
+choice and the v1.7.6 2,043-byte UBIFS node fix remain included.
 
 **Support:** This is a free, independent project. If it helped you and you feel generous,
 you can [send a PayPal donation to @BimmerSLO](https://paypal.me/BimmerSLO). Thank you!
@@ -56,6 +55,9 @@ prompt. It reads the root password hash from the stock EVFS.
 > declining showed one prompt, made no changes and returned ssh_open_declined; accepting
 > showed the same warning, ran the full pipeline to return code 0, left modes 0/0, and the
 > final 24-entry SVK matched.
+> v1.7.8 dual logging was live-tested on 2027-01-02 through the real GUI worker: it saved
+> the regular `.log` and a 63 MB Wireshark `.pcapng` (28,213 frames: HSFZ TCP, SSH, DHCP,
+> ARP) for the complete successful pipeline (return code 0, modes 0/0, 24-entry SVK match).
 > The 010_006_019, 130_008_003, 130_009_004 and 130_016_001 patches are built offline and
 > hash-verified but have **not been flashed on a unit**. This is not a supported BMW
 > procedure. Use only on your own bench hardware, with a tested E‑Sys / stock-SWFL recovery
@@ -215,6 +217,29 @@ The live-verified stock-SWFL-only restore (before this pipeline wrapper) restore
 `SWFL_00002465` to F101 (23 entries, CAFD absent) with CheckMemory `00` and CPD status
 `01`. The full chained sequence with coding restore enabled was then live-verified on
 2026-12-31 with the same successful end state recorded in the status note above.
+
+### Run logs and Wireshark trace
+
+At the end of every **Patch SWFL and unlock SSH** attempt — success, failure, or a declined
+SSH-open confirmation — the app writes two timestamped files and shows their paths:
+
+- `Documents\SSH Exploiter Logs\entrynav1-YYYYMMDD-HHMMSS.log` — the ordinary text log,
+  the same content shown in the GUI log pane;
+- `Documents\SSH Exploiter Logs\entrynav1-YYYYMMDD-HHMMSS.pcapng` — a Wireshark-readable
+  packet trace of the attempt.
+
+The trace is captured by Wireshark/Npcap's `dumpcap.exe`. The app auto-detects Wireshark in
+its standard install location/PATH; `ENTRYNAV1_DUMPCAP` can point to a specific `dumpcap.exe`.
+It captures the ENET adapter selected for the gateway route (falling back to all
+non-loopback adapters; `ENTRYNAV1_CAPTURE_INTERFACE` can force an interface). The BPF filter
+includes HSFZ TCP 6801, UDP discovery 6811, SSH 22, DHCP 67/68, ARP and ICMP. A trace can be
+large because the EVFS payload is included.
+
+If Wireshark/dumpcap is not installed or capture cannot start, the unlock still runs and the
+regular `.log` is still saved; the app reports `Wireshark trace: NOT AVAILABLE` with the reason.
+The output folder can be changed with `ENTRYNAV1_LOG_DIR`. These logs contain the VIN, LAN
+addresses and diagnostic payloads/coding-related metadata — keep them local/private and do
+not attach them publicly without reviewing them.
 
 Run from source:
 
@@ -419,6 +444,7 @@ The exact stock-switch test: `0x0486 % 0x269 == 0x21D` -> debug branch.
 | `entrynav1_psdzdata.py` | PSdZData/SWFL-folder scan, logo/session-key derivation of L3+L4, EVFS shadow hash + crypt verify. |
 | `entrynav1_coding.py` | UDS coding backup/restore (0x3000–0x3007, 0x37FE timestamp, readback check). |
 | `entrynav1_compat.py` | Sanitized JSON compatibility-report builder (SVK/F15A/support decision; no VIN or secrets). |
+| `entrynav1_trace.py` | Timestamped `.log`/`.pcapng` pair creation and Wireshark dumpcap/Npcap capture wrapper. |
 | `entrynav1_ssh_unlock.py` | CLI + shared unlock/inspect core. |
 | `entrynav1_evfs_patch.py` | EVFS profile table and offline patched-SWFL builder (5 versions). |
 | `entrynav1_evfs_discover.py` | Maintainer aid: locate/examine the debug-manager candidate in a future stock EVFS. |

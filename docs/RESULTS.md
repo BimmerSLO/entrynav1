@@ -450,3 +450,27 @@ The accepted callback then proceeded: patched EVFS 462 blocks / 27.8 s; SSH wind
 modes 0/0; 24-entry SVK identical; the pipeline returned code 0 with `LIVE_PIPELINE_STATUS ok`.
 
 v1.7.7 validation: **88 tests pass (1 skipped)**, `ruff check --select F` is clean.
+
+## v1.7.8 — Dual run logs: ordinary log and Wireshark pcapng (2027-01-02)
+
+The GUI's unlock worker now starts Wireshark/Npcap `dumpcap.exe` for every
+**Patch SWFL and unlock SSH** attempt and always stops it at the end. It writes a timestamped
+pair in `Documents\SSH Exploiter Logs\` (override with `ENTRYNAV1_LOG_DIR`):
+`entrynav1-YYYYMMDD-HHMMSS.log` (the ordinary GUI text log) and
+`entrynav1-YYYYMMDD-HHMMSS.pcapng`. The app announces both paths and shows a `Run logs
+saved` message; if dumpcap is unavailable it still saves the `.log`, reports
+`Wireshark trace: NOT AVAILABLE`, and does not block the unlock. Interface selection uses
+the gateway route (with `ENTRYNAV1_CAPTURE_INTERFACE` override); the BPF filter covers HSFZ
+TCP 6801, UDP 6811 discovery, SSH 22, DHCP, ARP and ICMP.
+
+**Live validation:** via the real GUI worker with `ENTRYNAV1_LOG_DIR` pointed at the test
+folder, SSH was open at 169.254.205.208 and the confirmation prompt was accepted. The run
+finished with **rc 0**, `LIVE_PIPELINE_STATUS ok`, coding restore ok, modes 0/0, 24-entry
+SVK identical. It produced:
+
+- regular log: **12,376 bytes**, including the run log paths, capture-start message and
+  both transfers/final checks;
+- `entrynav1-20270102-131319.pcapng`: **63,121,168 bytes**, **28,213 frames**; tshark
+  reports HSFZ TCP data/SSH/DHCP/ARP, selected interface **Ethernet 2 (#5)**.
+
+v1.7.8 validation: **100 tests pass (1 skipped)**, `ruff check --select F` is clean.
