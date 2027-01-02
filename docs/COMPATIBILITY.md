@@ -24,9 +24,11 @@ popup and unlock refuses before any EVFS erase or write. Configure DHCP/ICS (or 
 server) on the ENET adapter and reconnect. A standalone `restore --flash-mode slow`
 remains available without a HU IP.
 
-If SSH port 22 is already open, patching is not available: the GUI shows
-“SSH is already unlocked. Patch not possible” and disables Patch SWFL and unlock SSH.
-The CLI `unlock` returns code 2 before any backup/flash; `--yes` does not override it.
+If SSH port 22 is already open, patching requires explicit confirmation. The GUI asks:
+“SSH is already open at <IP>. Do you really want to continue anyway? Continuing will erase
+and reflash the EVFS again and run the full unlock pipeline.” No aborts before any change;
+Yes lets the patch run. The CLI has the same prompt; `--force-reflash` or non-interactive
+`--yes` explicitly skips it.
 
 The EVFS SWFL must match the SHA-256 of the stock image in the selected PSdZData; the
 per-car F15A is read from F101. Any other BTLD/EVFS version is rejected **before** erasing

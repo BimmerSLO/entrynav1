@@ -434,3 +434,19 @@ confirmation path were removed. The `restore` command remains available.
 v1.7.6 validation: **84 tests pass**, `ruff check --select F` is clean, the frozen EXE
 self-test passes, and the real-Tk smoke reports the exact SSH-open message with the unlock
 button disabled.
+
+## v1.7.7 — SSH-open warning with explicit continue-anyway choice (2027-01-02)
+
+v1.7.6's hard block was replaced. When port 22 is already open, the GUI asks:
+“SSH is already open at <IP>. Do you really want to continue anyway? Continuing will erase
+and reflash the EVFS again and run the full unlock pipeline.” No aborts before any change;
+Yes proceeds. Core/CLI ask the same prompt; `--force-reflash` and non-interactive `--yes`
+explicitly skip it.
+
+**Live validation on the already-unlocked bench** (169.254.34.93, SSH open): the declined
+callback received the warning, returned `ssh_open_declined`, rc 0, and made no changes.
+The accepted callback then proceeded: patched EVFS 462 blocks / 27.8 s; SSH window at
+169.254.169.250 after 70.5 s; stock restore 462 blocks / 27.3 s; coding restore OK; final
+modes 0/0; 24-entry SVK identical; the pipeline returned code 0 with `LIVE_PIPELINE_STATUS ok`.
+
+v1.7.7 validation: **88 tests pass (1 skipped)**, `ruff check --select F` is clean.

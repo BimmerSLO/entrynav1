@@ -38,12 +38,14 @@ NO_CAFD = INITIAL_SVK[:1] + INITIAL_SVK[2:]
 
 class UnlockCodingFlowTest(unittest.TestCase):
     def run_flow(self, restore, final_entries=None, modes_fail=False,
-                 coding_restore_raises=False, ssh_open=False,
+                 coding_restore_raises=False, ssh_open=False, confirm_result=None,
                  hu_ip="169.254.63.78", flash_mode=None):
         events = []
         args = make_args(restore)
         if flash_mode is not None:
             args.flash_mode = flash_mode
+        if confirm_result is not None:
+            args.confirm_ssh_open = lambda prompt: confirm_result
         final_entries = INITIAL_SVK if final_entries is None else final_entries
 
         def record(name, ret=None):
@@ -163,11 +165,18 @@ class UnlockCodingFlowTest(unittest.TestCase):
         self.assertEqual(len(only_swfl), 1)
         self.assertIn("SWFL missing", only_swfl[0])
 
-    def test_ssh_open_refuses_before_any_changes(self):
-        rc, args, events = self.run_flow(True, ssh_open=True)
-        self.assertEqual(rc, 2)
-        self.assertEqual(args._pipeline_status, "ssh_already_unlocked")
+    def test_ssh_open_declined_stops_before_any_changes(self):
+        rc, args, events = self.run_flow(True, ssh_open=True, confirm_result=False)
+        self.assertEqual(rc, 0)
+        self.assertEqual(args._pipeline_status, "ssh_open_declined")
         self.assertEqual(events, [])
+
+    def test_ssh_open_confirmed_runs_pipeline(self):
+        rc, args, events = self.run_flow(True, ssh_open=True, confirm_result=True)
+        self.assertEqual(rc, 0)
+        self.assertEqual(args._pipeline_status, "ok")
+        self.assertIn("capture", events)
+        self.assertIn("flash-patch", events)
 
     def test_zero_hu_ip_refuses_before_backup_or_flash_for_both_modes(self):
         for mode in ("fast", "slow"):
@@ -181,6 +190,39 @@ class UnlockCodingFlowTest(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual(args._pipeline_status, "ok")
         self.assertIn("flash-patch", events)
+
+
+class SshOpenConfirmationTest(unittest.TestCase):
+    def test_prompt_warns_and_asks_really_continue(self):
+        seen = []
+        args = types.SimpleNamespace(confirm_ssh_open=lambda prompt: seen.append(prompt) or True)
+        with mock.patch.object(core, "say"):
+            self.assertTrue(core.confirm_continue_when_ssh_open(args, "169.254.1.2"))
+        self.assertIn("SSH is already open at 169.254.1.2.", seen[0])
+        self.assertIn("Do you really want to continue anyway?", seen[0])
+        self.assertIn("erase and reflash", seen[0])
+
+    def test_callback_prompt_is_used(self):
+        args = types.SimpleNamespace(confirm_ssh_open=lambda prompt: False)
+        with mock.patch.object(core, "say"):
+            self.assertFalse(core.confirm_continue_when_ssh_open(args, "169.254.1.2"))
+        args.confirm_ssh_open = lambda prompt: "169.254.1.2" in prompt
+        with mock.patch.object(core, "say"):
+            self.assertTrue(core.confirm_continue_when_ssh_open(args, "169.254.1.2"))
+
+    def test_force_reflash_skips_prompt(self):
+        args = types.SimpleNamespace(force_reflash=True)
+        with mock.patch.object(core, "say"):
+            self.assertTrue(core.confirm_continue_when_ssh_open(args, "169.254.1.2"))
+
+    def test_interactive_no_and_yes(self):
+        args = types.SimpleNamespace()
+        with mock.patch("builtins.input", return_value="n"):
+            with mock.patch.object(core, "say"):
+                self.assertFalse(core.confirm_continue_when_ssh_open(args, "169.254.1.2"))
+        with mock.patch("builtins.input", return_value="yes"):
+            with mock.patch.object(core, "say"):
+                self.assertTrue(core.confirm_continue_when_ssh_open(args, "169.254.1.2"))
 
 
 if __name__ == "__main__":

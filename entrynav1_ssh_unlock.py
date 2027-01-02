@@ -974,6 +974,33 @@ def connect_for(args):
                           tester=int(args.tester_address, 16))
 
 
+def confirm_continue_when_ssh_open(args, ip):
+    """Notify that SSH is already open and ask whether to run the pipeline anyway."""
+    say("NOTICE: SSH is already open at %s." % ip)
+    if getattr(args, "force_reflash", False):
+        say("Continuing anyway because --force-reflash was supplied.")
+        return True
+    prompt = (
+        "SSH is already open at %s.\n\n"
+        "Do you really want to continue anyway?\n\n"
+        "Continuing will erase and reflash the EVFS again and run the full unlock pipeline." % ip)
+    callback = getattr(args, "confirm_ssh_open", None)
+    if callback is not None:
+        proceed = bool(callback(prompt))
+    elif getattr(args, "yes", False):
+        say("Continuing anyway because --yes was supplied.")
+        proceed = True
+    else:
+        try:
+            answer = input("SSH is already open. Do you really want to continue anyway? [y/N] ")
+        except EOFError:
+            answer = ""
+        proceed = answer.strip().lower() in ("y", "yes")
+    if proceed:
+        say("Continuing anyway (confirmation received).")
+    return proceed
+
+
 def cmd_unlock(args):
     gateway, client = connect_for(args)
     args.gateway = gateway
@@ -995,10 +1022,10 @@ def cmd_unlock(args):
             if args.preflight:
                 return 0
             require_direct_transfer_ip(info)
-            if info["ssh_open"]:
-                args._pipeline_status = "ssh_already_unlocked"
-                say("STOP: SSH is already unlocked. Patch not possible")
-                return 2
+            if info["ssh_open"] and not confirm_continue_when_ssh_open(args, ip):
+                args._pipeline_status = "ssh_open_declined"
+                say("Aborted: no changes were made.")
+                return 0
             args.f15a = resolve_f15a(getattr(args, "f15a", None), info)
             args.vin = info.get("vin")
             password = find_password(args)
@@ -1230,6 +1257,8 @@ def add_ssh_args(p, need_flash=True):
     p.add_argument("--restore-coding", action="store_true",
                    help="restore the always-saved coding backup after the stock "
                         "SWFL restore and verify the full SVK")
+    p.add_argument("--force-reflash", action="store_true",
+                   help="continue without the SSH-already-open confirmation prompt")
     p.add_argument("--flash-mode", choices=("slow", "fast"), default="fast",
                    help="slow = legacy gateway flash (~21 minutes per EVFS flash; ~42 minutes full unlock); fast = direct HU listener "
                         "(requires a nonzero HU IP; both modes need the HU IP for SSH)")

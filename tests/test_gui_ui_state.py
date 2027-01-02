@@ -1,6 +1,7 @@
 import pathlib
 import queue
 import sys
+import threading
 import unittest
 from types import SimpleNamespace
 from unittest import mock
@@ -51,6 +52,24 @@ class UnlockDialogTests(unittest.TestCase):
         self.assertEqual(kwargs["cancel_text"], "Cancel")
 
 
+class SshOpenDialogEventTests(unittest.TestCase):
+    def test_ask_event_shows_yesno_dialog_and_returns_answer(self):
+        app = gui.ExploiterApp.__new__(gui.ExploiterApp)
+        app.events = queue.Queue()
+        app.root = mock.MagicMock()
+        reply = {"ok": False, "event": threading.Event()}
+        prompt = ("SSH is already open at 169.254.1.2.\n\n"
+                  "Do you really want to continue anyway?")
+        app.events.put(("ask_ssh_open", prompt, reply))
+        with mock.patch.object(gui.messagebox, "askyesno", return_value=True) as ask:
+            app._poll_events()
+        self.assertTrue(reply["event"].is_set())
+        self.assertTrue(reply["ok"])
+        self.assertEqual(ask.call_args.args[0], "SSH is already open")
+        self.assertEqual(ask.call_args.args[1], prompt)
+        self.assertIs(ask.call_args.kwargs["parent"], app.root)
+
+
 class UnlockStatusTests(unittest.TestCase):
     def test_success_reports_success(self):
         text, kind = gui.unlock_completion_status(0, "ok")
@@ -60,10 +79,13 @@ class UnlockStatusTests(unittest.TestCase):
         self.assertEqual(kind, "success")
         self.assertIn("SSH unlock completed", text)
 
-    def test_ssh_already_unlocked_is_an_error(self):
-        text, kind = gui.unlock_completion_status(2, "ssh_already_unlocked")
-        self.assertEqual(kind, "error")
-        self.assertEqual(text, "SSH is already unlocked. Patch not possible")
+    def test_already_open_and_declined_are_not_successes(self):
+        text, kind = gui.unlock_completion_status(0, "already_open")
+        self.assertEqual(kind, "normal")
+        self.assertIn("No changes", text)
+        text, kind = gui.unlock_completion_status(0, "ssh_open_declined")
+        self.assertEqual(kind, "normal")
+        self.assertIn("Cancelled", text)
 
     def test_warning_codes_report_their_specific_failure(self):
         for rc, expected in ((8, "final SVK check"), (7, "final mode check"),

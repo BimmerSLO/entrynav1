@@ -26,7 +26,6 @@ class GuiCafdTest(unittest.TestCase):
         app.cafd_available = cafd_available
         app.cafd_warning_shown = False
         app.hu_ip_warning_shown = False
-        app.ssh_open_warning_shown = False
         app.restore_coding_var = Var(True)
         app._log = mock.Mock()
         return app
@@ -63,7 +62,7 @@ class GuiCafdTest(unittest.TestCase):
             self.assertTrue(app.restore_coding_var.get())
             warning.assert_not_called()
 
-    def test_ssh_open_disables_unlock_and_no_cafd_disables_checkbox(self):
+    def test_ssh_open_allows_continue_and_no_cafd_disables_checkbox(self):
         app = self.make_app(cafd_available=False)
         app.busy = False
         app.scan = {"mode": "psdzdata"}
@@ -76,8 +75,8 @@ class GuiCafdTest(unittest.TestCase):
                      "choose_ini_btn", "clear_ini_btn", "psdz_entry"):
             setattr(app, name, mock.MagicMock())
         app._update_ready()
-        self.assertIn("SSH is already unlocked. Patch not possible", app.ready_var.get())
-        app.unlock_btn.configure.assert_called_with(state="disabled")
+        self.assertIn("already open", app.ready_var.get())
+        app.unlock_btn.configure.assert_called_with(state="normal")
         app.restore_coding_chk.configure.assert_called_with(state="disabled")
 
     def test_zero_hu_ip_disables_unlock(self):
@@ -129,22 +128,6 @@ class GuiCafdTest(unittest.TestCase):
         app = self.make_app()
         with mock.patch.object(gui.messagebox, "showwarning") as warning:
             app._warn_if_no_hu_ip({"ip": "169.254.63.78"})
-            warning.assert_not_called()
-
-    def test_ssh_open_popup_is_shown_once(self):
-        app = self.make_app()
-        with mock.patch.object(gui.messagebox, "showwarning") as warning:
-            app._warn_if_ssh_open({"ssh_open": True, "ip": "169.254.63.78"})
-            app._warn_if_ssh_open({"ssh_open": True, "ip": "169.254.63.78"})
-            warning.assert_called_once()
-            self.assertEqual(warning.call_args.args[1],
-                             "SSH is already unlocked. Patch not possible")
-        self.assertIn("SSH is already unlocked", app._log.call_args.args[0])
-
-    def test_ssh_closed_does_not_show_open_popup(self):
-        app = self.make_app()
-        with mock.patch.object(gui.messagebox, "showwarning") as warning:
-            app._warn_if_ssh_open({"ssh_open": False, "ip": "169.254.63.78"})
             warning.assert_not_called()
 
 
